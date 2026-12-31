@@ -381,3 +381,18 @@ textarea.data-table-cell-text {
 .data-table tbody tr.is-selected .form-input.quiet:not(:focus) {
   background: transparent;
 }
+
+.data-table tbody tr[aria-current="true"] > td:not(.row-gutter, .row-select) {
+  background: var(--color-accent-bg-faint);
+}
+
+.data-table tbody tr[aria-current="true"] > .row-gutter + td {
+  box-shadow: inset 3px 0 var(--color-accent);
+}
+
+@media (forced-colors: active) {
+  .data-table tbody tr[aria-current="true"] {
+    outline: 2px solid Highlight;
+    outline-offset: -2px;
+  }
+}

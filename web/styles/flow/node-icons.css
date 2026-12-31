@@ -288,6 +288,14 @@
   --node-glyph: var(--icon-scan-text);
 }
 
+[data-node-type="activeRow"] {
+  --node-glyph: var(--icon-focus);
+}
+
+[data-node-type="selectItem"] {
+  --node-glyph: var(--icon-list-checks);
+}
+
 /* Lines in a panel: what it shows lands under the toolkit's buttons. */
 [data-node-type="showResult"] {
   --node-glyph: var(--icon-text-box);

@@ -20,6 +20,10 @@
   min-width: 0;
 }
 
+.data-cards-card[aria-current="true"] {
+  outline: 2px solid var(--color-accent);
+}
+
 /* The picture takes the whole width, its name beneath it when the column
    shows names. */
 .data-cards-picture .media-field {

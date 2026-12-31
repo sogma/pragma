@@ -1180,6 +1180,25 @@ describe("Match Rows inputs in App mode", () => {
   });
 });
 
+describe("Select Item in App mode", () => {
+  it("edits a multiline template and keeps it selectable when reopened locked", () => {
+    const pick = node("selectItem", { template: "{{source}}\n{{translation}}" }, ["template"]);
+    const { appMode, deps, elements } = setup([pick]);
+    appMode.setActive(true);
+    const text = elements.appModePane.querySelector("textarea") as HTMLTextAreaElement;
+    expect(text.value).toBe(pick.config.template);
+    text.value = "{{index}}\n{{source}}";
+    text.dispatchEvent(new Event("input"));
+    expect(pick.config.template).toBe(text.value);
+    expect(deps.persistGraph).toHaveBeenCalledOnce();
+    appMode.setActive(false);
+    const locked = setup([pick], { fileLocked: () => true });
+    locked.appMode.setActive(true);
+    const reopened = locked.elements.appModePane.querySelector("textarea") as HTMLTextAreaElement;
+    expect([reopened.readOnly, reopened.value]).toEqual([true, text.value]);
+  });
+});
+
 describe("an exposed Int in App mode", () => {
   it("steps its value with the card's arrows, and picks its control with blank shown as fixed", () => {
     const int = node("int", { value: "4" }, ["value", "control"]);

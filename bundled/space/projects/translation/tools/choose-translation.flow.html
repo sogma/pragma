@@ -1,0 +1,85 @@
+<!DOCTYPE html>
+<html data-format="flow" data-format-version="1.0">
+<head>
+  <meta charset="utf-8">
+  <title>Choose translation</title>
+  <script type="application/json" data-role="graph">{
+"nodes": [
+  {
+    "id": "focus",
+    "type": "activeRow",
+    "position": {"x":0,"y":420},
+    "config": {},
+    "comment": "Click a cell in Passages to look up that passage."
+  },
+  {
+    "id": "memory",
+    "type": "loadTableRows",
+    "position": {"x":300,"y":0},
+    "config": {"tablePath":"../memory.table.html"},
+    "label": "Translation memory"
+  },
+  {
+    "id": "english",
+    "type": "getField",
+    "position": {"x":300,"y":310},
+    "config": {"field1Key":"source"},
+    "label": "English"
+  },
+  {
+    "id": "matches",
+    "type": "matchRows",
+    "position": {"x":620,"y":140},
+    "config": {"column":"source","min_score":"65","limit":"3"}
+  },
+  {
+    "id": "choose",
+    "type": "selectItem",
+    "position": {"x":992,"y":140},
+    "config": {
+      "prompt": "Choose a draft translation",
+      "template": "{{match_score}}% match\n{{source}}\n\n{{translation}}",
+      "allow_skip": "true"
+    }
+  },
+  {
+    "id": "spanish",
+    "type": "getField",
+    "position": {"x":1390,"y":140},
+    "config": {"field1Key":"translation"},
+    "label": "Spanish"
+  },
+  {
+    "id": "draft",
+    "type": "updateRow",
+    "position": {"x":1740,"y":405},
+    "config": {
+      "tablePath": "../passages.table.html",
+      "columns": [{"id":"source","type":"text","label":"English"},{"id":"translation","type":"text","label":"Translation"},{"id":"status","type":"select","label":"Status","options":["To translate","Drafted","Approved"]}],
+      "values": {"status":"Drafted"},
+      "onlyUnchanged": "true"
+    },
+    "comment": "Use the chosen Spanish text in the original passage. Review it before approval."
+  }
+],
+"edges": [
+  {"id":"e-focus-row-english-object","source":"focus","sourcePort":"row","target":"english","targetPort":"object"},
+  {"id":"e-memory-rows-matches-rows","source":"memory","sourcePort":"rows","target":"matches","targetPort":"rows"},
+  {"id":"e-english-field_1-matches-text","source":"english","sourcePort":"field_1","target":"matches","targetPort":"text"},
+  {"id":"e-matches-rows-choose-list","source":"matches","sourcePort":"rows","target":"choose","targetPort":"list"},
+  {"id":"e-choose-item-spanish-object","source":"choose","sourcePort":"item","target":"spanish","targetPort":"object"},
+  {"id":"e-focus-path-draft-path","source":"focus","sourcePort":"path","target":"draft","targetPort":"path"},
+  {"id":"e-focus-row-draft-row","source":"focus","sourcePort":"row","target":"draft","targetPort":"row"},
+  {"id":"e-spanish-field_1-draft-translation","source":"spanish","sourcePort":"field_1","target":"draft","targetPort":"translation"}
+],
+"viewport": {"x":20,"y":70,"zoom":0.4}
+}</script>
+</head>
+<body>
+
+  <dl data-role="metadata">
+    <dt>description</dt><dd>Shows translation memory suggestions for the active passage. Choosing one fills the Translation cell and marks it Drafted. Check dates, prices and the season before approval.</dd>
+  </dl>
+
+</body>
+</html>

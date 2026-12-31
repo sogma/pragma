@@ -7,6 +7,7 @@
 // only after focus moved to its tab: until then the Tools tab lists none.
 import type { TextToolkitInfo } from "../src/protocol/api.ts";
 import * as workspace from "./core/workspace.ts";
+import type { TableRowFocus } from "./lib/activeTableRow.ts";
 import { createDocumentAccess } from "./services/documentAccess.ts";
 import type { DocumentBinding } from "./services/documentBinding.ts";
 import type { EditorPane } from "./services/editorPanes.ts";
@@ -22,6 +23,7 @@ export interface ToolkitTargetsDeps {
 }
 
 export interface ToolkitTargets {
+  rowFocus(): TableRowFocus | undefined;
   /** The document a click acts on, taken at the click, and its group. */
   target(): DocumentBinding | undefined;
   /** The text document's or Table's path `group` shows now. */
@@ -63,6 +65,10 @@ export function bindingIn(
 
 export function createToolkitTargets(deps: ToolkitTargetsDeps): ToolkitTargets {
   return {
+    rowFocus() {
+      const pane = deps.focusedPane();
+      return pane && isTablePane(pane) ? pane : undefined;
+    },
     target: () => bindingIn(workspace.focusedGroup().id, deps.focusedPane(), deps.tabs()),
     activePath(group) {
       const shown = workspace.groupById(group);

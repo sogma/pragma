@@ -10,6 +10,7 @@
 // A run stopped by its document leaving its group leaves its job going: the
 // host still saves what it makes, so the row stays until the job ends.
 import type { JobView } from "../../src/protocol/api.ts";
+import type { SelectItemRequest } from "../../src/protocol/flowExecutors.ts";
 import { basenameOf, dirnameOf } from "../../src/protocol/rootedPath.ts";
 import { imageMediaTypeForPath, videoMediaTypeForPath } from "../../src/protocol/types.ts";
 import { cancelJob, rawFileUrl } from "../core/apiClient.ts";
@@ -23,6 +24,7 @@ import { fileThumbnails } from "../services/fileThumbnails.ts";
 import type { ContextMenuService } from "../services/menus.ts";
 import type { ModelLists } from "../services/modelLists.ts";
 import type { JobStarting } from "./browserEnvironment.ts";
+import { chooseItem } from "./itemChoice.ts";
 import {
   cancelButton,
   confirmCancel,
@@ -81,6 +83,7 @@ export interface ToolkitRuns {
   add(run: ToolkitRunStart): {
     jobStarting: JobStarting;
     ask(ask: ToolkitAsk, signal: AbortSignal): Promise<boolean>;
+    selectItem(request: SelectItemRequest, signal: AbortSignal): Promise<number>;
     running(nodes: readonly string[]): void;
     ended(): void;
     cancelled(): boolean;
@@ -100,6 +103,8 @@ interface Entry extends ToolkitRunStart {
   // The ask the run waits on, its card built once so a redraw keeps a clip
   // playing.
   asking?: { title: string; card: HTMLElement };
+  // Independent branches can reach different choices before either is answered.
+  choices: Set<HTMLElement>;
 }
 
 export function createToolkitRuns(deps: ToolkitRunsDeps): ToolkitRuns {
@@ -134,6 +139,7 @@ export function createToolkitRuns(deps: ToolkitRunsDeps): ToolkitRuns {
   function parts(entry: Entry): LiveParts {
     const title = `${entry.label} · started ${versionWhen(entry.startedAt)}`;
     if (entry.asking) return { title, stage: entry.asking.title, problem: false, waiting: true };
+    if (entry.choices.size) return { title, stage: "Select Item", problem: false, waiting: true };
     return runParts(title, liveJob(entry), entry.nodes, deps.modelLists);
   }
 
@@ -203,13 +209,14 @@ export function createToolkitRuns(deps: ToolkitRunsDeps): ToolkitRuns {
   }
 
   function render(): void {
+    const focus = document.activeElement;
     const rows = entries
       .filter((entry) => entry.document === shown && goingOn(entry))
       .sort((a, b) => b.startedAt - a.startedAt)
       .flatMap((entry) => {
         const row = liveRow(parts(entry));
         row.append(cancelButton("Cancel this run", () => cancel(entry)));
-        return entry.asking ? [row, entry.asking.card] : [row];
+        return [row, ...(entry.asking ? [entry.asking.card] : []), ...entry.choices];
       });
     const done = shown === undefined ? [] : (finished.get(shown) ?? []);
     const sections: HTMLElement[] = [];
@@ -217,6 +224,10 @@ export function createToolkitRuns(deps: ToolkitRunsDeps): ToolkitRuns {
     if (done.length > 0)
       sections.push(finishedSection(done, { preview: deps.preview, open: deps.openPath }, deps.modelLists, pictures));
     element.replaceChildren(...sections);
+    // A job poll reparents the live choices, dropping focus from their radios.
+    if (focus instanceof HTMLElement && element.contains(focus) && focus.closest(".flow-item-choice")) {
+      focus.focus({ preventScroll: true });
+    }
     element.toggleAttribute("data-empty", sections.length === 0);
     const running = rows.filter((row) => row.classList.contains("flow-jobs-row")).length;
     if (running !== count) {
@@ -281,6 +292,7 @@ export function createToolkitRuns(deps: ToolkitRunsDeps): ToolkitRuns {
         ended: false,
         cancelled: false,
         nodes: [],
+        choices: new Set(),
       };
       entries.push(entry);
       refollow();
@@ -319,6 +331,19 @@ export function createToolkitRuns(deps: ToolkitRunsDeps): ToolkitRuns {
             signal.addEventListener("abort", stopped, { once: true });
             render();
           }),
+        async selectItem(request, signal) {
+          signal.throwIfAborted();
+          const card = document.createElement("div");
+          entry.choices.add(card);
+          try {
+            const choice = chooseItem(card, request, signal);
+            render();
+            return await choice;
+          } finally {
+            entry.choices.delete(card);
+            render();
+          }
+        },
         running(nodes) {
           entry.nodes = nodes;
           render();

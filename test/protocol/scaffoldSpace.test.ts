@@ -69,6 +69,7 @@ describe("scaffoldSpace", () => {
     expect((await readdir(path.join(target, "projects/translation/tools"))).sort()).toEqual([
       "add-to-glossary.flow.html",
       "add-to-memory.flow.html",
+      "choose-translation.flow.html",
       "find-matches.flow.html",
       "format-matches.applet.html",
       "match-memory.flow.html",

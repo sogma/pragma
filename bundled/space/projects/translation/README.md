@@ -7,7 +7,8 @@ description: "A translator's job: a hotel's spring brochure from English into La
 Translate a hotel's spring brochure from English into Latin American Spanish. Draft several passages together with the client's style guide, glossary and translation memory, then review the wording in the brochure paragraph by paragraph.
 
 - [[brochure]]: the job. Each paragraph of the client's English is quoted, with a copy below it to translate over. It's tagged `#translate`, which gives it both toolkits in its Tools tab.
-- [[passages.table.html]] holds the brochure's four English passages. **Find matches** looks up the rows you tick in translation memory. **Translate selected passages** writes a Spanish draft into the Translation column of each row you tick and marks it Drafted. **Add to memory** adds the rows you tick to the translation memory.
+- [[passages.table.html]] holds the brochure's four English passages. Open Tools and click a cell in row 3. In **Choose translation**, review access on the first lookup. The closest match has last winter's price. Choose the spring offer, press **Use selection** and review the draft in the Translation cell. Ctrl or Cmd + Enter moves to the next row. Mark a passage Approved only after checking it.
+- Tick rows to work in batches. **Find matches** lists matches and **Translate selected passages** writes Spanish drafts. Use **Add to memory** only on approved rows.
 - [[style-guide]]: the client's languages, voice and typographic conventions.
 - [[glossary.table.html]]: the client's terms, a row each, with the translation to use, any to avoid and a note.
 - [[memory.table.html]] holds the client's approved translations, one passage per row, starting with last winter's brochure. The translation buttons read the style guide, glossary and memory beside the brochure or passage Table on each run and ask the model to reuse approved wording where a passage matches.
@@ -15,6 +16,7 @@ Translate a hotel's spring brochure from English into Latin American Spanish. Dr
 - [[jobs.class.html]]: the job list, a Class holding every document tagged `#translate`, with its client, languages, status and due date. It links both toolkits, which is what puts their buttons on each document it holds.
 - [[AGENTS]]: the rules the assistant follows in this folder, such as never changing the client's English.
 - [[tools/]] holds the Flows. When a prompt uses the glossary or memory, a **For Each** loop formats the rows from **Load Table** as text.
+  - [[tools/choose-translation.flow.html]] looks up the active passage at a 65% minimum. **Select Item** returns the chosen memory row. **Update Row** writes its translation to the original passage and marks it Drafted. Skip leaves the passage unchanged.
   - [[tools/find-matches.flow.html]] reads the memory once and looks up each selected passage. [[tools/format-matches.applet.html]] groups the scores, English and Spanish for each passage in the Tools tab.
   - [[tools/match-memory.flow.html]] lets you try one passage directly in the graph. Change the minimum score or result limit and compare the highlighted differences.
   - [[tools/translate-passages.flow.html]] reads the style guide, glossary and memory once. Its **For Each** loop translates each selected passage, and **Update Row** writes the draft into that passage's row.

@@ -161,11 +161,13 @@ async function headerDetails(filePath: string): Promise<{ clip: ClipDetails } | 
 async function toolkitsOf(
   spaceRoot: string,
   linking: readonly { classPath: string; links: readonly string[] }[],
+  target: "table" | "text",
 ): Promise<TextToolkitInfo[]> {
   return Promise.all(
     resolveToolkits(spaceRoot, linking).map(async ({ classPath, path: flowPath }): Promise<TextToolkitInfo> => {
       const { name, graph } = await readFlowFile(contentFiles.path(spaceRoot, flowPath));
-      return { classPath, path: flowPath, name: name ?? "", actions: flowActions(graph) };
+      const actions = flowActions(graph).filter((action) => target === "table" || action.nodeType !== "activeRow");
+      return { classPath, path: flowPath, name: name ?? "", actions };
     }),
   );
 }
@@ -707,7 +709,9 @@ export function mountFileRoutes(
         const classes = await classesOf();
         const toolkits =
           inSpace && !pending
-            ? await withoutContentView(() => toolkitsOf(spaceRoot, [{ classPath: rooted.path, links }, ...classes]))
+            ? await withoutContentView(() =>
+                toolkitsOf(spaceRoot, [{ classPath: rooted.path, links }, ...classes], "table"),
+              )
             : [];
         return c.json<TableFileResponse>({
           kind: "table",
@@ -843,7 +847,7 @@ export function mountFileRoutes(
       // Classes, and a library document has none, nor any use for buttons
       // that would write to a root it can't write to.
       const classes = await classesOf();
-      const toolkits = pending ? [] : await withoutContentView(() => toolkitsOf(spaceRoot, classes));
+      const toolkits = pending ? [] : await withoutContentView(() => toolkitsOf(spaceRoot, classes, "text"));
       const here = place();
 
       return c.json<TextFileResponse>({

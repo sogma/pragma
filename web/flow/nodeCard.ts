@@ -130,6 +130,7 @@ import {
   createNodeConfig,
   createSelectControl,
   createSelectPicker,
+  createTextWidget,
   createTrashButton,
   defaultNodeColor,
   formLabel,
@@ -189,7 +190,7 @@ const DRAWN_ELSEWHERE: ReadonlySet<FlowProblemCode> = new Set(["missingInput", "
 const SET_ONCE_PORTS = ["model", "aspect_ratio", "resolution", "duration"];
 
 function defaultWidth(flowNode: FlowNodeInstance): number {
-  if (flowNode.type === MATCH_ROWS_NODE_TYPE) return 312;
+  if (flowNode.type === MATCH_ROWS_NODE_TYPE || flowNode.type === "selectItem") return 312;
   return flowNode.type === APPLET_NODE_TYPE ? APPLET_NODE_WIDTH : NODE_WIDTH;
 }
 
@@ -1235,7 +1236,10 @@ export function createNodeCards(deps: NodeCardDeps): NodeCards {
     const key = `${nodeId}:${portId}`;
     const connected = deps.graph().edges.some((e) => e.target === nodeId && e.targetPort === portId);
     const control = inputWidgetEls.get(key);
-    if (control) control.hidden = connected;
+    if (control && control.hidden !== connected) {
+      control.hidden = connected;
+      if (control instanceof HTMLTextAreaElement) deps.onLayoutChange(nodeId);
+    }
     optionalHandleEls.get(key)?.classList.toggle("unconnected", !connected);
     const picker = pathPickerEls.get(key);
     if (picker && picker.classList.contains("wired") !== connected) {
@@ -1491,12 +1495,7 @@ export function createNodeCards(deps: NodeCardDeps): NodeCards {
       input.addEventListener("change", () => save(input.checked ? "true" : "false"));
       control = input;
     } else {
-      const input = document.createElement("input");
-      input.type = "text";
-      input.className = "form-input";
-      input.value = currentValue();
-      input.placeholder = widget.placeholder ?? "";
-      input.addEventListener("input", () => save(input.value));
+      const input = createTextWidget(widget, currentValue(), save);
       attachPlaceholderSuggestions(input, () => fieldChoices(node.type, port.id, new Date()));
       control = input;
     }

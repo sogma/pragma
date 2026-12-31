@@ -131,6 +131,37 @@ const loadNote = {
 };
 
 describe("a For Each zone", () => {
+  it("keeps choices in row order and leaves skipped items out of every connected collection", async () => {
+    const graph = zone("title", {
+      nodes: [node("choice", "selectItem", { allow_skip: "true" }), node("picked", "getField", { field1Key: "title" })],
+      edges: [
+        wire("rows", "rows", "choice", "list"),
+        wire("field", "field_1", "choice", "prompt"),
+        wire("choice", "item", "picked", "object"),
+        wire("picked", "field_1", "end", "value_1"),
+        wire("field", "field_1", "end", "value_2"),
+      ],
+    });
+    const calls: string[] = [];
+    const result = await runFlow(
+      graph,
+      context(reads(["A", "B", "C"]), {
+        selectItem: async ({ prompt }) => {
+          calls.push(prompt);
+          return prompt === "A" ? 2 : 0;
+        },
+      }),
+    );
+    expect(calls).toEqual(["A", "B", "C"]);
+    expect([...result.errors]).toEqual([]);
+    expect(result.outputs.get("end")).toEqual({
+      list_1: { type: "object", value: ["B"] },
+      list_2: { type: "object", value: ["A"] },
+    });
+    expect(result.outputs.has("picked")).toBe(false);
+    expect(result.outputs.get("choice")?.selected).toEqual({ type: "boolean", value: false });
+  });
+
   it("runs the nodes between For Each and its End once per item, collecting in item order", async () => {
     const result = await runFlow(zone("title"), context(reads(["Opening", "Kite", "Walk"])));
 

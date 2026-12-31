@@ -25,7 +25,7 @@ import { nothingToSave, SAVE_IMAGE_NODE_TYPE } from "../../src/protocol/savedMed
 import type { TokenUsage } from "../../src/protocol/tokenUsage.ts";
 import type { FlowCapabilityDeclaration, FlowGraph, FlowNodeInstance } from "../../src/protocol/types.ts";
 import { cancelJob, logRun } from "../core/apiClient.ts";
-import { formatVersionPhrase } from "../lib/dom.ts";
+import { el, formatVersionPhrase } from "../lib/dom.ts";
 import { randomId } from "../lib/randomId.ts";
 import { sweep } from "../lib/sweep.ts";
 import type { BesideDocument } from "../services/documentBinding.ts";
@@ -38,6 +38,7 @@ import { confirmRestDialog, createFlowContext } from "./browserEnvironment.ts";
 import type { FlowHistory } from "./flowHistory.ts";
 import { promptCapability, runTextModel, withCanvasLayers, withColumnsShown } from "./flowPermissions.ts";
 import type { FlowSaves } from "./flowSaves.ts";
+import { chooseItem } from "./itemChoice.ts";
 import { createLiveRefresh, type LiveRefresh, type LiveRefreshDeps } from "./liveRefresh.ts";
 import type { NodeCards } from "./nodeCard.ts";
 import { createRunMemory, rowGiven } from "./runMemory.ts";
@@ -612,6 +613,26 @@ export function createFlowRun(deps: FlowRunDeps): FlowRun {
         wrote: deps.documentWritten,
         document: bound?.port,
         openToSide: beside?.openToSide ?? deps.openToSide,
+        selectItem: async (request) => {
+          const { signal } = state.controller;
+          signal.throwIfAborted();
+          const content = el("div", "dialog-body");
+          const choice = chooseItem(content, request, signal);
+          const dialog = deps.dialog.open({
+            title: runLabel,
+            content,
+            className: "dialog-wide",
+            initialFocus: content.querySelector("input") ?? undefined,
+          });
+          try {
+            const index = await Promise.race([choice, dialog.closed]);
+            if (index !== undefined) return index;
+            cancel(state);
+            throw signal.reason;
+          } finally {
+            dialog.close();
+          }
+        },
         // On the zone's label, where its first item's results already show;
         // App mode keeps the graph out of sight, so it asks above its results.
         // A run a newer one took the label from stops as Stop would: the label

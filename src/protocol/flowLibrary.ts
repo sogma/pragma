@@ -28,6 +28,7 @@ export {
   type NodeExecutionContext,
   type NodeExecutor,
   type PortValue,
+  type SelectItemRequest,
 } from "./flowExecutors.ts";
 export { capabilityDigest, emptyFlowFile, parseFlowFile } from "./flowFile.ts";
 export { serializeFlowFile } from "./flowHtml.ts";

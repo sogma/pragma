@@ -134,6 +134,7 @@ export interface FlowNodeInputWidget {
   defaultValue?: string;
   // A text widget's hint for what an empty field means.
   placeholder?: string;
+  multiline?: true;
   range?: FlowNodeConfigField["range"];
   suffix?: string;
   // A select widget's values in menu order, "" for the blank one. They
@@ -194,9 +195,8 @@ export const FLOW_NODE_CATEGORIES = [
 
 export type FlowNodeCategory = (typeof FLOW_NODE_CATEGORIES)[number];
 
-/** What only a user gives a run: an image picked on the computer, the
- * document a toolkit button was clicked in, or a window to call an Applet in. */
-export type UserNeed = "pickedImage" | "document" | "window";
+/** What only a user gives a run, including a choice from a list. */
+export type UserNeed = "pickedImage" | "document" | "window" | "choice";
 
 /** One built-in node type's metadata — pure data; running it is
  * flowExecutors.ts's job. `capabilityFor` is what lets a Flow's capability
@@ -2229,6 +2229,53 @@ const replaceSelection: FlowNodeTypeDefinition = {
   configKeys: [],
 };
 
+const activeRow: FlowNodeTypeDefinition = {
+  type: "activeRow",
+  label: "Active Row",
+  description: "Starts a toolkit branch when the active Table row changes.",
+  category: "Editor",
+  keywords: ["trigger", "focus", "current", "selection", "table", "toolkit"],
+  version: "1.0",
+  needsUser: () => "document",
+  inputs: [],
+  outputs: [
+    objectPort("row", "The row in focus, keyed by column id, independent of the rows ticked."),
+    textPort("path", "The open Table's path from the root."),
+  ],
+  configFields: [],
+  configKeys: [],
+  capabilityFor: (_config, wired) => (!wired || wired.has("row") ? { type: "readCurrentDocument" } : undefined),
+};
+
+const selectItem: FlowNodeTypeDefinition = {
+  type: "selectItem",
+  label: "Select Item",
+  description: "Pauses the run for a choice and gives the selected list item.",
+  category: "Editor",
+  keywords: ["choose", "pick", "options", "match", "prompt", "list", "toolkit"],
+  version: "1.0",
+  needsUser: () => "choice",
+  inOrder: true,
+  inputs: [
+    objectPort("list", "The choices in display order."),
+    textPort("prompt", "Question shown above the choices."),
+    textPort("template", "Use {{field}} for an item's field and {{index}} for its position."),
+    booleanPort("allow_skip", "Allow continuing without choosing an item."),
+  ],
+  outputs: [
+    objectPort("item", "The original item, with all its fields. Gives nothing on a skip."),
+    numberPort("index", "Position in the list, from 1. A skip gives 0."),
+    booleanPort("selected", "True when an item was chosen."),
+  ],
+  configFields: [],
+  configKeys: [],
+  inputWidgets: [
+    { portId: "prompt", type: "text", placeholder: "Select an item" },
+    { portId: "template", type: "text", placeholder: "{{name}}", multiline: true },
+    { portId: "allow_skip", type: "checkbox" },
+  ],
+};
+
 /** Shows its input where the run started: under the button when a toolkit
  * started it, on its card in the graph. Passes it on as `text`, so a run
  * from outside the app gets it as an exposed output. An ending. */
@@ -2416,6 +2463,8 @@ const REGISTERED = {
   templateVariables,
   currentDocument,
   replaceSelection,
+  activeRow,
+  selectItem,
   showResult,
   button,
   openToSide,

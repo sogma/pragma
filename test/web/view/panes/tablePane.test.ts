@@ -871,6 +871,130 @@ describe("a Table's toolkits", () => {
   const cut = { classPath: "models.table.html", path: "tools/cut.flow.html", name: "Cut", actions: [] };
   const action = { nodeId: "make", nodeType: "button", label: "Make draft", buttonIcon: "pencil", color: "#0189d2" };
   const drafts = { ...make, actions: [action] };
+  const follow = { ...make, actions: [{ nodeId: "follow", nodeType: "activeRow", label: "Active Row" }] };
+  const tab = { kind: "table", path: "models.table.html" } as const;
+  const rows = [
+    { id: "r_one", values: { value: "one" } },
+    { id: "r_two", values: { value: "two" } },
+  ];
+
+  it("follows a single focused row independently of the ticks and reports edits to it", async () => {
+    const { pane } = setup(file({ toolkits: [follow], rows }));
+    await pane.setInput(tab, current);
+    const changed = vi.fn();
+    const off = pane.onActiveRowChanged(changed);
+    const grid = pane.element.querySelectorAll<HTMLTableRowElement>("tbody tr");
+    expect(pane.activeRow()).toBeUndefined();
+    grid[1].querySelector<HTMLInputElement>(".row-select-box")?.click();
+    expect(pane.activeRow()).toBeUndefined();
+    grid[0].querySelector<HTMLElement>(".data-table-value")?.click();
+    expect(changed).toHaveBeenCalledTimes(1);
+    expect(grid[0].getAttribute("aria-current")).toBe("true");
+    const initial = pane.activeRow();
+    expect(initial).toEqual({ row: rows[0], place: 0 });
+    const input = grid[0].querySelector("textarea") as HTMLTextAreaElement;
+    input.value = "edited";
+    input.dispatchEvent(new Event("input"));
+    expect(changed).toHaveBeenCalledTimes(2);
+    expect(pane.activeRow()?.row.values.value).toBe("edited");
+    expect(initial?.row.values.value).toBe("one");
+    expect(pane.atClick()?.places).toEqual([1]);
+    expect(pane.atClick()?.activeRow).toEqual({ row: { ...rows[0], values: { value: "edited" } }, place: 0 });
+    off();
+    grid[1].querySelector<HTMLElement>(".data-table-value")?.focus();
+    expect(changed).toHaveBeenCalledTimes(2);
+    expect(pane.activeRow()?.place).toBe(1);
+    expect(grid[0].hasAttribute("aria-current")).toBe(false);
+  });
+
+  it("advances in the same column with Mod+Enter and keeps the last row when at the end", async () => {
+    const columns = ["source", "translation"].map((id) => ({ id, label: id, type: "text" as const }));
+    const { pane, scheduleSave } = setup(file({ toolkits: [follow], columns, rows }));
+    await pane.setInput(tab, current);
+    const grid = pane.element.querySelectorAll<HTMLTableRowElement>("tbody tr");
+    grid[0].querySelectorAll<HTMLElement>(".data-table-value")[1].focus();
+    expect(pane.hasNextRow()).toBe(true);
+    const input = grid[0].querySelector("textarea") as HTMLTextAreaElement;
+    input.value = "translation";
+    input.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", ctrlKey: true, bubbles: true }));
+    expect(parseTableFile(scheduleSave.mock.calls[0][1])?.rows[0].values.translation).toBe("translation");
+    expect(pane.activeRow()?.place).toBe(1);
+    expect(pane.hasNextRow()).toBe(false);
+    expect(document.activeElement).toBe(grid[1].querySelector('[aria-label="translation"]'));
+    expect(pane.atClick()?.places).toEqual([]);
+    pane.nextRow();
+    expect(pane.activeRow()?.place).toBe(1);
+  });
+
+  it("leaves the marker and shortcut out of an ordinary Table", async () => {
+    const { pane } = setup(file({ toolkits: [drafts], rows }));
+    await pane.setInput(tab, current);
+    const grid = pane.element.querySelectorAll<HTMLTableRowElement>("tbody tr");
+    grid[0].querySelector<HTMLElement>(".data-table-value")?.click();
+    expect(grid[0].hasAttribute("aria-current")).toBe(false);
+    grid[0]
+      .querySelector("textarea")
+      ?.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", metaKey: true, bubbles: true }));
+    expect(pane.activeRow()?.place).toBe(0);
+  });
+
+  it("follows the row id when a reload moves it and forgets it when removed or the path changes", async () => {
+    const { pane } = setup(file({ toolkits: [follow], rows }));
+    await pane.setInput(tab, current);
+    pane.element.querySelector<HTMLElement>("tbody tr")?.click();
+    await pane.setInput(tab, current, file({ rows: rows.toReversed(), toolkits: [follow] }));
+    expect(pane.activeRow()).toEqual({ row: rows[0], place: 1 });
+    await pane.setInput(tab, current, file({ rows: [rows[1]], toolkits: [follow] }));
+    expect(pane.activeRow()).toBeUndefined();
+    pane.element.querySelector<HTMLElement>("tbody tr")?.click();
+    await pane.setInput({ ...tab, path: "other.table.html" }, current, file({ path: "other.table.html", rows }));
+    expect(pane.activeRow()).toBeUndefined();
+  });
+
+  it("keeps design, private and new empty rows out of an active toolkit", async () => {
+    const { pane } = setup(file({ toolkits: [follow], rows }));
+    await pane.setInput(tab, current);
+    pane.element.querySelector<HTMLElement>("tbody tr")?.click();
+    pane.design?.toggle();
+    expect(pane.activeRow()).toBeUndefined();
+    pane.element.querySelector<HTMLElement>("tbody tr")?.click();
+    expect(pane.activeRow()).toBeUndefined();
+    pane.design?.toggle();
+    pane.element.querySelector<HTMLElement>("tbody tr")?.click();
+    pane.element.querySelector<HTMLButtonElement>(".data-table-add-row")?.click();
+    expect(pane.activeRow()).toBeUndefined();
+    pane.dismissTransient?.();
+    await pane.setInput(
+      tab,
+      current,
+      file({ metadata: [{ key: "visibility", values: ["private"] }], rows, toolkits: [follow] }),
+    );
+    pane.element.querySelector<HTMLElement>("tbody tr")?.click();
+    expect(pane.activeRow()).toBeUndefined();
+    expect(pane.atClick()).not.toHaveProperty("activeRow");
+    await pane.setInput(tab, current, file({ locked: "newer-format", rows, toolkits: [follow] }));
+    pane.element.querySelector<HTMLElement>("tbody tr")?.click();
+    expect(pane.activeRow()).toBeUndefined();
+  });
+
+  it("tracks the row in Cards and in an open card while stepping", async () => {
+    const { pane } = setup(file({ toolkits: [follow], rows, layout: "cards" }));
+    await pane.setInput(tab, current);
+    const card = pane.element.querySelector<HTMLElement>(".data-cards-card");
+    card?.click();
+    expect(pane.activeRow()?.place).toBe(0);
+    expect(card?.getAttribute("aria-current")).toBe("true");
+    card?.querySelector<HTMLButtonElement>(".row-open")?.click();
+    pane.element.querySelector<HTMLButtonElement>(".row-card-nav.is-next")?.click();
+    expect(pane.activeRow()?.place).toBe(1);
+    await pane.setInput(tab, current, file({ toolkits: [follow], rows: rows.toReversed() }));
+    expect(pane.activeRow()).toEqual({ row: rows[1], place: 0 });
+    expect(pane.element.querySelector(".row-card-title")?.textContent).toBe("two");
+    pane.nextRow();
+    expect(pane.element.querySelector(".row-card-title")?.textContent).toBe("one");
+    pane.clearInput();
+    expect(pane.activeRow()).toBeUndefined();
+  });
 
   it("runs from the Table's column and its picker, keeping the rows ticked in reading view", async () => {
     const { pane, tableTools, tableToolsExtra, runToolkit, setReadingView } = setup(file({ toolkits: [drafts] }));
@@ -1052,7 +1176,12 @@ describe("an assistant's change to the Table", () => {
   it("draws a Suggesting change over the live rows as a list that takes no edit, saving nothing", async () => {
     const { pane, scheduleSave, controls, button } = await open();
     const settled = vi.fn();
+    pane.element.querySelector<HTMLElement>("tbody tr")?.click();
+    expect(pane.activeRow()?.place).toBe(0);
     expect(pane.propose(edit(), settled)).toBe(3);
+    expect(pane.activeRow()).toBeUndefined();
+    pane.element.querySelector<HTMLElement>("tbody tr")?.click();
+    expect(pane.activeRow()).toBeUndefined();
 
     expect(rowsShown(pane)).toEqual([
       ["changed", "1A", "Scheduled", "35mm"],

@@ -41,6 +41,7 @@ import {
 } from "../../filePreview.ts";
 import { availableToolkits, createFormatColumn } from "../../formatColumn.ts";
 import { createLayoutPanel } from "../../layoutPanel.ts";
+import { createTableRowFocus, type TableRowFocus } from "../../lib/activeTableRow.ts";
 import {
   cardParts,
   createAddButton,
@@ -53,6 +54,7 @@ import {
   valueCells,
   wireRowSelection,
 } from "../../lib/dataGrid.ts";
+import { type Disposable, DisposableStore } from "../../lib/disposable.ts";
 import { el, iconButton } from "../../lib/dom.ts";
 import { createFieldPopover } from "../../lib/fieldPopover.ts";
 import { type CellOptions, createCell } from "../../lib/fieldValue.ts";
@@ -230,7 +232,8 @@ export interface TableViewDeps {
   linksWritten?: () => void;
 }
 
-export interface TableView extends TableReviewView {
+export interface TableView extends TableReviewView, TableRowFocus, Disposable {
+  setRowToolkit(linked: boolean): void;
   // The view's own controls for the floating toolbar: Delete, for the
   // ticked rows.
   readonly toolbar: HTMLElement;
@@ -278,6 +281,7 @@ export interface TableView extends TableReviewView {
 // re-serializes the whole file through the debounced-PUT save a CodeMirror
 // document's edits use — nothing is session-only but the working copy.
 export function createTableView(deps: TableViewDeps): TableView {
+  const store = new DisposableStore();
   let activeTable:
     | {
         file: TableFileResponse;
@@ -308,6 +312,17 @@ export function createTableView(deps: TableViewDeps): TableView {
   // and this draw's: the Table takes no edit while it shows.
   let reviewing: ((live: TableFile) => TableDrawing | undefined) | undefined;
   let drawing: TableDrawing | undefined;
+  const focus = createTableRowFocus(deps.editorTable, {
+    rows() {
+      if (!activeTable?.columns.length || designing || drawing) return;
+      if (activeTable.file.locked || isPrivateMetadata(activeTable.file.metadata)) return;
+      return activeTable.rows;
+    },
+    pending: () => pending?.row,
+    openCard: () => rowCard?.shown(),
+    showCard: (place) => rowCard?.open(place),
+  });
+  store.add(focus);
 
   // Every save bumps `modified` to today; `created` is set the same way the
   // first time a table's ever saved through pragma (there's no separate
@@ -512,6 +527,7 @@ export function createTableView(deps: TableViewDeps): TableView {
       activeTable.rows.splice(0, activeTable.rows.length, ...kept);
       persistActiveTable();
       redraw();
+      focus.refresh();
     });
   }
 
@@ -590,8 +606,10 @@ export function createTableView(deps: TableViewDeps): TableView {
   ): HTMLElement {
     if (column.type === "select" && !readOnly) row.values[column.id] ||= column.options?.[0] ?? "";
     const set = (value: string): void => {
+      const changed = row.values[column.id] !== value;
       row.values[column.id] = value;
       onChange();
+      if (changed) focus.edited(row);
     };
     return createCell(column, row.values[column.id] ?? "", set, readOnly, cellControls, options);
   }
@@ -808,6 +826,7 @@ export function createTableView(deps: TableViewDeps): TableView {
         switchable: () =>
           deps.canLeaveReadingView() && activeTable !== undefined && !activeTable.file.locked && !designing,
         source: () => activeTable?.file.name || basenameOf(activeTable?.file.path ?? "").replace(/\.table\.html$/, ""),
+        shown: (place) => focus.activate(place),
         arrangeable,
         arrange(tiles) {
           if (!activeTable || !arrangeable()) return;
@@ -836,7 +855,8 @@ export function createTableView(deps: TableViewDeps): TableView {
         contextMenu: deps.contextMenu,
       })
     : undefined;
-  wireRowSelection(deps.editorTable, { menuOf: rowMenu, selection, locked: valuesLocked });
+  if (rowCard) store.add(rowCard);
+  store.add(wireRowSelection(deps.editorTable, { menuOf: rowMenu, selection, locked: valuesLocked }));
 
   // The column's ⋮ menu — the only way to Rename or Delete it. Its rows act
   // on this column directly; the shared component draws it.
@@ -960,6 +980,7 @@ export function createTableView(deps: TableViewDeps): TableView {
 
   function rowsChanged(): void {
     selection.prune();
+    focus.refresh();
     showToolbar();
   }
 
@@ -992,6 +1013,7 @@ export function createTableView(deps: TableViewDeps): TableView {
     });
     deps.editorTable.appendChild(drawn);
     selection.clear();
+    focus.refresh();
     showToolbar();
   }
 
@@ -1029,8 +1051,8 @@ export function createTableView(deps: TableViewDeps): TableView {
         renderActiveTablePane();
       }
       if (!rowCard) return;
-      rowCard.open(activeTable.rows.length - 1, { editing: true });
       pending = { row, values: { ...row.values } };
+      rowCard.open(activeTable.rows.length - 1, { editing: true });
     });
   }
 
@@ -1045,6 +1067,12 @@ export function createTableView(deps: TableViewDeps): TableView {
 
   return {
     toolbar,
+    dispose: () => store.dispose(),
+    activeRow: focus.activeRow,
+    onActiveRowChanged: focus.onActiveRowChanged,
+    hasNextRow: focus.hasNextRow,
+    nextRow: focus.nextRow,
+    setRowToolkit: focus.setLinked,
     isDesigning: () => designing,
     setDesigning(on) {
       designing = on;
@@ -1065,6 +1093,7 @@ export function createTableView(deps: TableViewDeps): TableView {
         folderPrompt?.close();
         rowCard?.close(false);
         selection.clear();
+        focus.activate(-1);
       }
       if (activeTable === undefined || another) layout = file.localLayout ?? file.layout ?? "list";
       const before = another ? [] : (activeTable?.rows ?? []);
@@ -1073,6 +1102,7 @@ export function createTableView(deps: TableViewDeps): TableView {
       // last, and a card showing it stays on it.
       const adding = pending && before.includes(pending.row) ? pending.row : undefined;
       const onAdding = adding !== undefined && rowCard?.shown() === before.indexOf(adding);
+      const onCurrent = rowCard?.isOpen() && focus.activeRow()?.row.id;
       activeTable = {
         file,
         columns: file.columns,
@@ -1088,6 +1118,11 @@ export function createTableView(deps: TableViewDeps): TableView {
       }
       renderActiveTablePane();
       if (onAdding) rowCard?.moved(activeTable.rows.length - 1);
+      else if (onCurrent) {
+        const current = focus.activeRow();
+        if (current) rowCard?.moved(current.place);
+        else rowCard?.close(false);
+      }
       rowCard?.refresh();
       deps.onRendered(); // now that activeTable.file.name is in hand
     },
@@ -1099,6 +1134,7 @@ export function createTableView(deps: TableViewDeps): TableView {
     setMetadata(metadata: MetadataEntry[]): void {
       if (!activeTable || activeTable.file.locked || deps.isReadingView()) return;
       activeTable.file.metadata = metadata;
+      focus.refresh();
       persistActiveTable();
     },
     clear(): void {
@@ -1110,6 +1146,7 @@ export function createTableView(deps: TableViewDeps): TableView {
       rowCard?.close(false);
       selection.clear();
       activeTable = undefined;
+      focus.activate(-1);
       appendRow = undefined;
       appended = undefined;
       pending = undefined;
@@ -1188,11 +1225,13 @@ export function createTableView(deps: TableViewDeps): TableView {
       if (!activeTable) return undefined;
       const { rows } = activeTable;
       const selected = selection.selected();
+      const activeRow = focus.activeRow();
       return {
         content: serializeTableFile(workingFile(activeTable)),
         columns: structuredClone(activeTable.columns),
         rows: selected.map((row) => ({ ...row, values: { ...row.values } })),
         places: selected.map((row) => rows.indexOf(row)),
+        ...(activeRow && { activeRow }),
         private: isPrivateMetadata(activeTable.file.metadata),
       };
     },
@@ -1230,7 +1269,7 @@ export interface TablePaneDeps
 
 /** A Table's pane, as the Tools tab reads it: the Table shown with the
  * toolkits its last read gave, and the Table as a click there takes it. */
-export interface TablePane extends EditorPane, Pick<TableProposals, "propose" | "decideProposal"> {
+export interface TablePane extends EditorPane, TableRowFocus, Pick<TableProposals, "propose" | "decideProposal"> {
   readonly kind: "table";
   showProposalLine: TableProposals["showLine"];
   shownTable(): { path: string; toolkits: readonly TextToolkitInfo[] } | undefined;
@@ -1338,6 +1377,7 @@ export function createTablePane(deps: TablePaneDeps): TablePane {
 
   function showToolkits(file: TableFileResponse): void {
     toolkits = file.toolkits ?? [];
+    view.setRowToolkit(toolkits.some((toolkit) => toolkit.actions.some((action) => action.nodeType === "activeRow")));
     drawColumn();
     deps.toolkitsRead?.(pane);
   }
@@ -1423,6 +1463,10 @@ export function createTablePane(deps: TablePaneDeps): TablePane {
       properties.clear();
     },
     shownTable: () => (shown ? { path: shown.path, toolkits } : undefined),
+    activeRow: view.activeRow,
+    onActiveRowChanged: view.onActiveRowChanged,
+    hasNextRow: view.hasNextRow,
+    nextRow: view.nextRow,
     atClick() {
       const at = shown && view.atClick();
       return shown && at ? { ...at, path: shown.path } : undefined;
@@ -1466,6 +1510,7 @@ export function createTablePane(deps: TablePaneDeps): TablePane {
       media.dispose();
       find.dispose();
       view.clear();
+      view.dispose();
       frame.remove();
     },
   };

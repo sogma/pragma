@@ -4,6 +4,66 @@ import { serializeTableFile } from "../../src/protocol/tableHtml.ts";
 import { expect, test } from "./fixtures.ts";
 import { openFolder, treeRow } from "./tree.ts";
 
+test("Active Row follows focus and inserts a chosen translation only into its original passage", async ({ page }) => {
+  await page.goto("/");
+  await openFolder(page, "projects");
+  await openFolder(page, "projects/translation");
+  await (await treeRow(page, "projects/translation/passages.table.html")).click();
+  if (!(await page.locator("#right-sidebar").isVisible())) await page.locator("#header-right-sidebar-toggle").click();
+  const tools = page.locator("#inspector-tab-tools");
+  if ((await tools.getAttribute("aria-selected")) !== "true") await tools.click();
+  const rows = page.locator(".editor-table:visible .data-table tbody tr");
+  const row = rows.nth(2);
+  const tool = page.locator("#button-list .row-tool");
+  await rows.first().getByRole("checkbox").check();
+  await row
+    .getByText(/Spring rates start/)
+    .first()
+    .click();
+  await expect(tool).toContainText("Row 3");
+  await tool.getByRole("button", { name: "Review access" }).click();
+  const allow = page.getByRole("dialog").getByRole("button", { name: "Allow", exact: true });
+  await allow.click();
+  await expect(tool.getByRole("radio")).toHaveCount(2);
+  await expect(tool).toContainText("88% match");
+  await expect(tool).toContainText("65% match");
+  await tool.getByRole("radio").last().check();
+  await expect(row).not.toContainText("US$120");
+  await rows
+    .last()
+    .getByText(/Take your time/)
+    .first()
+    .click();
+  await expect(tool).toContainText("79% match");
+  await expect(tool).not.toContainText("88% match");
+  await tool.getByRole("button", { name: "Skip" }).click();
+  await expect(rows.last()).toContainText("To translate");
+  await rows
+    .first()
+    .getByText(/Spring comes early/)
+    .first()
+    .click();
+  await expect(tool).toContainText("No items");
+  await row
+    .getByText(/Spring rates start/)
+    .first()
+    .click();
+  await tool.getByRole("radio").last().check();
+  await tool.getByRole("button", { name: "Use selection" }).click();
+  await allow.click();
+  await expect(row).toContainText("US$120");
+  await expect(row).toContainText("Drafted");
+  await expect(rows.first()).toContainText("To translate");
+  await expect(rows.first().getByRole("checkbox")).toBeChecked();
+  await row.locator(".data-table-value").nth(1).click();
+  await row.getByRole("textbox", { name: "Translation" }).fill("Una traducción revisada.");
+  await page.keyboard.press("Control+Enter");
+  await expect(tool).toContainText("79% match");
+  await expect(row).toContainText("Una traducción revisada.");
+  await expect(tool.getByRole("button", { name: "Next row" })).toBeDisabled();
+  await page.locator(".editor-tab.active .editor-tab-close").click();
+});
+
 test("Find matches shows one translation memory result per selected passage", async ({ page }) => {
   await page.goto("/");
   await openFolder(page, "projects");

@@ -52,6 +52,7 @@ import {
   createIntStepper,
   createSelectControl,
   createSelectPicker,
+  createTextWidget,
   formLabel,
   lockFieldControls,
   nodeColor,
@@ -531,13 +532,7 @@ export function createAppMode(deps: AppModeDeps): AppMode {
       return wrap;
     }
 
-    const input = document.createElement("input");
-    input.type = "text";
-    input.className = "form-input";
-    input.value = currentValue();
-    input.placeholder = widget.placeholder ?? "";
-    input.addEventListener("input", () => save(input.value));
-    wrap.appendChild(input);
+    wrap.appendChild(createTextWidget(widget, currentValue(), save));
     return wrap;
   }
 
@@ -726,7 +721,7 @@ export function createAppMode(deps: AppModeDeps): AppMode {
     if (inputPort && widget) {
       const el = buildAppModeWidgetField(node, inputPort, widget);
       if (deps.fileLocked()) lockFieldControls(el);
-      return field(el, widget.type === "checkbox" ? "toggle" : "line");
+      return field(el, widget.type === "checkbox" ? "toggle" : widget.multiline ? "textBox" : "line");
     }
 
     const configField = definition.configFields.find((f) => f.key === id);

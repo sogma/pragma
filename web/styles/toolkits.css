@@ -195,3 +195,42 @@
   white-space: pre-line;
   word-break: break-word;
 }
+
+.row-tool {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-width: 0;
+  grid-column: 1 / -1;
+}
+
+.row-tool-heading {
+  display: flex;
+  gap: 6px;
+  align-items: center;
+}
+
+.row-tool-heading .caption {
+  flex: 1;
+  min-width: 0;
+}
+
+.row-tool-refresh::before {
+  content: "";
+  width: 14px;
+  height: 14px;
+  background: currentColor;
+  mask: var(--icon-rotate-ccw) center / contain no-repeat;
+}
+
+.row-tool-output {
+  display: grid;
+  gap: 6px;
+  overflow-wrap: anywhere;
+  user-select: text;
+}
+
+.row-tool .action-results-note:empty,
+.row-tool-output:empty {
+  display: none;
+}

@@ -60,6 +60,7 @@ export type RunTarget =
   | { kind: "all"; given?: ReadonlyMap<string, Outputs> }
   | { kind: "node"; nodeId: string; remembered?: (forEach: string) => Outputs | undefined }
   | { kind: "button"; buttonId: string }
+  | { kind: "activeRow"; nodeId: string }
   | { kind: "refresh"; nodeIds: readonly string[]; last: LastOutputs; shown?: readonly FlowEdgeInstance[] }
   | { kind: "save"; nodeId: string; last: LastOutputs };
 
@@ -136,14 +137,26 @@ function withUpstream(graph: FlowGraph, from: Iterable<string>, given?: Readonly
  * wire reaches from it, and whatever those nodes need, transitively. Nothing
  * outside it runs, so a click pays only for its own work. */
 export function actionGraph(graph: FlowGraph, buttonId: string): FlowGraph {
+  return withUpstream(graph, downstream(graph, [buttonId]));
+}
+
+function downstream(graph: FlowGraph, pending: string[]): Set<string> {
   const ahead = new Set<string>();
-  const pending = [buttonId];
   for (let id = pending.pop(); id !== undefined; id = pending.pop()) {
     if (ahead.has(id)) continue;
     ahead.add(id);
     for (const edge of graph.edges) if (edge.source === id) pending.push(edge.target);
   }
-  return withUpstream(graph, ahead);
+  return ahead;
+}
+
+/** The branch that can run only with an explicit choice. The index and
+ * selected outputs still run on Skip, so neither guards a write. */
+export function itemConsumers(graph: FlowGraph, nodeId: string): Set<string> {
+  return downstream(
+    graph,
+    graph.edges.flatMap((edge) => (edge.source === nodeId && edge.sourcePort === "item" ? [edge.target] : [])),
+  );
 }
 
 /** The part of `graph` one node needs: the node and everything its inputs
@@ -261,6 +274,11 @@ function selected(
     const { given, missing } = planSave(analysis, target.nodeId, target.last);
     if (missing.length > 0) return undefined;
     return { part: upstreamGraph(analysis.graph, target.nodeId, new Set(given.keys())), given };
+  }
+  if (target.kind === "activeRow") {
+    const trigger = analysis.nodesById.get(target.nodeId);
+    if (trigger?.type !== "activeRow" || analysis.leftOut.has(trigger.id)) return undefined;
+    return { part: actionGraph(analysis.graph, trigger.id), given: new Map(), lead: trigger.id };
   }
   const button = analysis.nodesById.get(target.buttonId);
   if (!button || !definitionOf(button.type, analysis.registry)?.action || analysis.leftOut.has(button.id)) {

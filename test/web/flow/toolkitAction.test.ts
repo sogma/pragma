@@ -572,6 +572,57 @@ describe("runToolkitAction in a Table", () => {
     return { ...ran, run, row, invocation };
   }
 
+  const focus = { row: { values: { title: "Noon" } }, place: 1 };
+  const onFocus: FlowGraph = {
+    nodes: [
+      node("focus", "activeRow", 0),
+      node("name", "getField", 1, { config: { field1Key: "title" } }),
+      node("show", "showResult", 2),
+    ],
+    edges: [edge("focus", "row", "name", "object"), edge("name", "field_1", "show", "text")],
+  };
+
+  it("uses a separate row snapshot and only asks for a grant on explicit review", async () => {
+    const { invocation, deps, permissions, file } = inTable(onFocus, { activeRow: focus });
+    const run = (activeRow: "review" | "follow") =>
+      runToolkitAction({ ...invocation, activeRow }, "focus", deps, new AbortController().signal);
+    await expect(run("follow")).rejects.toThrow("Allow this Flow");
+    expect(permissions.ensureAll).not.toHaveBeenCalled();
+    deps.loadFile.mockResolvedValueOnce({ ...file, graph: onFocus });
+    expect(await run("review")).toEqual({ lines: ["Noon"], warnings: [] });
+    expect(permissions.ensureAll).toHaveBeenCalledOnce();
+  });
+
+  it.each(["selected", "index"])("refuses a write fed by %s even with another guarded writer", async (port) => {
+    const graph = {
+      nodes: [
+        ...onFocus.nodes,
+        node("choose", "selectItem", 3),
+        node("bad", "updateRow", 4),
+        node("good", "updateRow", 5),
+      ],
+      edges: [
+        ...onFocus.edges,
+        edge("focus", "row", "choose", "list"),
+        edge("choose", "item", "good", "row"),
+        edge("choose", port, "bad", "row"),
+      ],
+    };
+    const { invocation, deps, permissions } = inTable(graph, { activeRow: focus });
+    await expect(
+      runToolkitAction({ ...invocation, activeRow: "review" }, "focus", deps, new AbortController().signal),
+    ).rejects.toThrow("cannot run on row focus");
+    expect(permissions.ensureAll).not.toHaveBeenCalled();
+  });
+
+  it("a stale row trigger cannot start a Button that took its id", async () => {
+    const { invocation, deps, permissions } = inTable(perRow, { activeRow: focus });
+    await expect(
+      runToolkitAction({ ...invocation, activeRow: "follow" }, "go", deps, new AbortController().signal),
+    ).rejects.toThrow("trigger changed");
+    expect(permissions.ensureAll).not.toHaveBeenCalled();
+  });
+
   it("hands the Button the rows selected at the click, keyed by column id", async () => {
     const { run } = inTable(perRow);
     expect(await run("go")).toEqual({ lines: ["Join Text · text: Dawn, Dusk"], warnings: [] });

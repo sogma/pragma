@@ -188,7 +188,7 @@ describe("live types", () => {
       [
         ...["addRow", "updateRow", "writeTable", "writeNote", "addToNote", "writeFolderNote", "saveImage"],
         ...["generateText", "generateOptions", "generateObjects", "generateImage", "generateVideo"],
-        ...["button", "currentDocument", "replaceSelection", "showResult", "openToSide"],
+        ...["button", "activeRow", "currentDocument", "replaceSelection", "selectItem", "showResult", "openToSide"],
         ...["forEach", "forEachEnd", "comment"],
       ].sort(),
     );

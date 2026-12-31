@@ -1297,6 +1297,36 @@ describe("Match Rows inputs", () => {
   });
 });
 
+describe("Select Item's card", () => {
+  it("keeps multiline labels through editing, wiring and disconnecting the template", () => {
+    const { cards, deps, graph } = setup();
+    const pick = node("selectItem", { template: "{{index}}\n{{source}}" });
+    graph.nodes.push(pick);
+    const card = cards.build(pick);
+    const template = card.querySelector(".flow-node-inputs textarea") as HTMLTextAreaElement;
+    expect(template.value).toBe("{{index}}\n{{source}}");
+    template.value += "\n{{translation}}";
+    template.dispatchEvent(new Event("input"));
+    expect(pick.config.template).toBe("{{index}}\n{{source}}\n{{translation}}");
+    expect(deps.persistGraph).toHaveBeenCalledOnce();
+    graph.edges.push({ id: "e", source: "source", sourcePort: "text", target: pick.id, targetPort: "template" });
+    cards.syncWiring(pick);
+    expect(template.hidden).toBe(true);
+    expect(deps.onLayoutChange).toHaveBeenCalledWith(pick.id);
+    graph.edges.pop();
+    cards.syncWiring(pick);
+    expect(template.hidden).toBe(false);
+    expect(template.value).toBe(pick.config.template);
+  });
+
+  it("makes the template read-only on a locked card", () => {
+    const { cards, deps } = setup();
+    deps.fileLocked = () => true;
+    const card = cards.build(node("selectItem"));
+    expect(card.querySelector("textarea")?.readOnly).toBe(true);
+  });
+});
+
 describe("an Int node's card", () => {
   const box = (el: HTMLElement) => el.querySelector(".flow-int-stepper input") as HTMLInputElement;
   const arrow = (el: HTMLElement, label: string) =>

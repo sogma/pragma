@@ -401,7 +401,7 @@ Adds one row to the Table it names, or to the one a wire into `path` names. `pat
 - **Config:** `tablePath`, `columns`, `values`, `onlyUnchanged`
 - **Capability:** writeDocument(`tablePath`)
 
-Changes one row of the Table it names, or of the one a wire into `path` names. A row that [`loadRow`](#loadrow), [`loadRandomRow`](#loadrandomrow), [`loadTableRows`](#loadtablerows) or a [`button`](#button)'s `selected_rows` read from that Table, handed on directly or as a [`forEach`](#foreach) item, is found by its id alone when it has one (see [Table rows](protocol.md#table-rows)), wherever it moved and however it changed; with `onlyUnchanged` set, one whose cells differ from the fields of `row` is left alone and the node fails. Any other row is the one whose cells hold every field of `row`, an object, each compared as a cell's text, a number in figures and a boolean as `"true"` / `"false"`, and a `media` or `path` value by the entry it names; a row read is looked for at the place it was read, and elsewhere only when the row at that place doesn't hold it. No row found, or several, fails the node and changes nothing. Its other inputs are [`addRow`](#addrow)'s, `values` being Add Row's `row`, though a column whose id is `path`, `row` or `values` has no input of its own, and a cell takes its value as an added row's does. A column given none keeps what the row holds, so a blank set on the node leaves its cell alone and a wired `""` empties it; with nothing given for any column, the node fails. The run refuses what Add Row's refuses, and leaves the Table unwritten when the row already holds every value given. Its `path` output is the Table it changed, from the root.
+Changes one row of the Table it names, or of the one a wire into `path` names. A row that [`loadRow`](#loadrow), [`loadRandomRow`](#loadrandomrow), [`loadTableRows`](#loadtablerows), [`activeRow`](#activerow) or a [`button`](#button)'s `selected_rows` read from that Table, handed on directly or as a [`forEach`](#foreach) item, is found by its id alone when it has one (see [Table rows](protocol.md#table-rows)), wherever it moved and however it changed; with `onlyUnchanged` set, one whose cells differ from the fields of `row` is left alone and the node fails. Any other row is the one whose cells hold every field of `row`, an object, each compared as a cell's text, a number in figures and a boolean as `"true"` / `"false"`, and a `media` or `path` value by the entry it names; a row read is looked for at the place it was read, and elsewhere only when the row at that place doesn't hold it. No row found, or several, fails the node and changes nothing. Its other inputs are [`addRow`](#addrow)'s, `values` being Add Row's `row`, though a column whose id is `path`, `row` or `values` has no input of its own, and a cell takes its value as an added row's does. A column given none keeps what the row holds, so a blank set on the node leaves its cell alone and a wired `""` empties it; with nothing given for any column, the node fails. The run refuses what Add Row's refuses, and leaves the Table unwritten when the row already holds every value given. Its `path` output is the Table it changed, from the root.
 
 ### `writeTable`
 
@@ -850,6 +850,15 @@ Works as [Adjustments](#adjustments) says.
 
 ## Editor
 
+### `activeRow`
+
+**Active Row**: starts a toolkit branch when the active Table row changes.
+
+- **Outputs:** `row: object`, `path: text`
+- **Capability:** readCurrentDocument, only while `row` is wired
+
+The [toolkit](protocol.md#actions) binds the row in focus independently of any rows ticked for a [Button](#button). It gives the Table's path from the root and the row as [Load Table](#loadtablerows) reads it, keyed by column id with rooted `media` and `path` values. The row keeps its identity for [Update Row](#updaterow). A run without an active Table row fails.
+
 ### `button`
 
 **Button**: where a toolkit click starts, in the document it was clicked in.
@@ -859,7 +868,7 @@ Works as [Adjustments](#adjustments) says.
 - **Capability:** readCurrentDocument, only while `selection`, `raw` or `selected_rows` is wired
 - **Action:** each instance is a toolkit button (see [Actions](protocol.md#actions))
 
-A click starts here: the Button runs before any other node, then every node its wires reach and whatever those need (see [Actions](protocol.md#actions)). It hands on the document the click was made in, as [`currentDocument`](#currentdocument) reads it: `selection` (`""` when nothing is selected), `raw`, the whole file, and `path`, its path from the root. Clicked in a Table, `selected_rows` hands on the rows selected there, each keyed by column id with its `media` and `path` values from the root, as [`loadTableRows`](#loadtablerows) gives its rows. Only `selection`, `raw` and `selected_rows` read the document, so a Button that passes on just its `path` asks for nothing. With `selected_rows` wired, a click outside a Table, or with no row selected, fails before asking for any grant. With no document bound it fails, naming why, and with nothing wired from it, since a click would run nothing; with `requireSelection` it also fails when nothing was selected, before asking for any grant, and then nothing else runs. A chain that takes no value from the Button, directly or through the nodes before it, is not part of its click.
+The Button runs first, then only the nodes it reaches and their dependencies. `selection`, `raw` and `path` follow [Current Document](#currentdocument). `selected_rows` gives the ticked rows in Table order as [Load Table](#loadtablerows) reads them. A click fails before asking for grants if no document is bound, no output is wired, `requireSelection` lacks selected text, or `selected_rows` is wired without ticked Table rows.
 
 ### `currentDocument`
 
@@ -869,7 +878,7 @@ A click starts here: the Button runs before any other node, then every node its 
 - **Config:** `requireSelection`
 - **Capability:** readCurrentDocument
 
-Reads the document the run is bound to (see [Actions](protocol.md#actions)), with [`loadNote`](#loadnote)'s four outputs over the whole file, plus its path from the root as `path`, `selection` (`""` when nothing is selected) and `has_selection`. A [`resolvePath`](#resolvepath) wired from `path` names files beside the document, wherever the Flow sits. With no document bound it fails, naming why; with `requireSelection` it also fails when nothing was selected, before asking for any grant. A click runs it when its work needs it, so it serves a branch several [`button`](#button)s share and the outputs a Button doesn't give.
+Gives [Load Note](#loadnote)'s four outputs for the [bound document](protocol.md#actions), its rooted `path`, the selected text (`""` if none) and whether any is selected. An unbound document or `requireSelection` without a selection fails before any grant request.
 
 ### `replaceSelection`
 
@@ -877,7 +886,18 @@ Reads the document the run is bound to (see [Actions](protocol.md#actions)), wit
 
 - **Inputs:** `text: text` (optional), `options: object` (optional)
 
-Proposes its input in place of the bound selection, drawn over the document for the user to accept or reject; nothing is written until they do. Given `options`, a list of text that wins over `text` when both are wired, it proposes them as alternatives: one shows at a time, the user steps through them, and accepting keeps the one showing. It declares no capability: the accept is the consent, as a pick in a host-rendered picker is. With nothing wired it fails rather than proposing to delete the selection. It is the ending for changing the open document (see [Actions](protocol.md#actions)); an answer belongs in a [`showResult`](#showresult).
+Proposes `text` over the [bound selection](protocol.md#actions). A nonempty list of texts in `options` takes precedence. The user steps through alternatives to accept one or reject all. Only acceptance writes, so no grant is needed. Wiring neither input fails.
+
+### `selectItem`
+
+**Select Item**: pauses the run for a choice and gives the selected list item.
+
+- **Inputs:** `list: object`, `prompt: text` (text widget), `template: text` (text widget), `allow_skip: boolean` (checkbox widget)
+- **Outputs:** `item: object`, `index: number`, `selected: boolean`
+
+Shows the choices in list order under `prompt`, defaulting to “Select an item”. An empty `template` shows each value as text, with lists and records as JSON. A template fills `{{index}}` with the position from 1, `{{item}}` with a scalar item and `{{field}}` with a record's top-level field as [Get Field](#getfield) reads it. Unknown placeholders stay as written. Each label is filled once.
+
+Choosing gives the original item, its position and `true`. A skip, offered when `allow_skip` is set, gives no `item`, an `index` of 0 and `selected` of `false`. Nodes depending on `item` are skipped. An empty list skips without asking. Other input shapes fail. A [For Each](#foreach) asks in item order.
 
 ### `showResult`
 
@@ -886,7 +906,7 @@ Proposes its input in place of the bound selection, drawn over the document for 
 - **Inputs:** `text: text` (optional), `options: object` (optional)
 - **Outputs:** `text: text`
 
-Shows its input where the run was started: under the button when a toolkit started it, a line per entry of `options` (which wins over `text`, as for [`replaceSelection`](#replaceselection)), and on its card in the graph. It passes the lines on as `text`, joined by blank lines, so a run from outside the host gets them as an exposed output. It declares no capability, and with nothing wired it fails. It is the ending for an answer, such as a summary or alternatives to read, and for a receipt of work done elsewhere (see [Actions](protocol.md#actions)).
+Shows `text` under the toolkit action or on the graph card. A nonempty list of texts in `options` takes precedence, one line each. The `text` output joins the lines with blank lines. No grant is needed. Wiring neither input fails.
 
 ### `openToSide`
 
@@ -895,4 +915,4 @@ Shows its input where the run was started: under the button when a toolkit start
 - **Inputs:** `path: text` (optional)
 - **Config:** `documentPath`
 
-Opens the file its path names in the editor beside the document the run is bound to, or beside the Flow when run from its graph: never in that document's place, and without moving the focus, so the run goes on. The path is wired into `path` or comes from a file dragged onto the node (`documentPath`), read as [Wired paths](protocol.md#wired-paths) says and from the space only, and it asks for no grant: the file is only shown to the user who clicked, and nothing reaches the Flow. A file already open beside comes to the front there. With no one present, as in a run from outside the host, it opens nothing and fails nothing; with no path it fails. It is an ending (see [Actions](protocol.md#actions)), for a file the click made or one the user needs beside the document.
+Opens a space file beside the [bound document](protocol.md#actions) or the graph without taking focus, bringing it forward there if already open. Uses [wired](protocol.md#wired-paths) `path` or `documentPath`. The Flow receives no file content and needs no grant. Without a user this does nothing. With a user but no path it fails.

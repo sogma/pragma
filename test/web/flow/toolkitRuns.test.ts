@@ -185,6 +185,31 @@ describe("createToolkitRuns", () => {
 describe("a run's ask", () => {
   const ask = { title: "Row 1 done", files: ["renders/dawn.png", "notes/dawn.md"], rest: 2 };
 
+  it("keeps concurrent choices and their focus through redraws, clearing each as it settles", async () => {
+    const { element, runs, add, onCount } = setUp([]);
+    document.body.append(element);
+    runs.show("shots.md");
+    const listed = add("Pick shots");
+    const controller = new AbortController();
+    const request = { prompt: "Pick a shot", options: ["Dawn", "Dusk"], allowSkip: false };
+    const first = listed.selectItem(request, controller.signal);
+    const radio = element.querySelectorAll("input")[1];
+    radio.focus();
+    radio.click();
+    const second = listed.selectItem(request, controller.signal);
+    expect(onCount).toHaveBeenLastCalledWith(1);
+    expect(texts(element, ".flow-jobs-stage")).toEqual(["Select Item"]);
+    expect(element.querySelectorAll(".flow-item-choice")).toHaveLength(2);
+    expect(document.activeElement).toBe(radio);
+    element.querySelector<HTMLButtonElement>(".flow-item-choice .primary")?.click();
+    await expect(first).resolves.toBe(2);
+    expect(element.querySelectorAll(".flow-item-choice")).toHaveLength(1);
+    controller.abort(new Error("Stopped"));
+    await expect(second).rejects.toThrow("Stopped");
+    expect(element.querySelector(".flow-item-choice")).toBeNull();
+    element.remove();
+  });
+
   it("waits under its row until answered, the row still, and counts as one run", async () => {
     const { element, runs, add, onCount } = setUp([]);
     runs.show("shots.md");

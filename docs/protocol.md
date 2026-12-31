@@ -442,7 +442,7 @@ A host's file read returns, for a text document:
 { "kind": "text", "path": "...", "content": "...", "documentType": "note", "toolkits": [ ... ], "classLinks": [ ... ], "fields": [ ... ], "context": "...", "typedIn": { ... } }
 ```
 
-Each entry in `toolkits` is a resolved toolkit `{ classPath, path, name, actions }`. The `classPath` names the Class or Table linking the Flow. Each action carries the Button's `nodeId`, its resolved toolkit `label` (see [Actions](#actions)), and a `nodeType` for its automatic icon. It also carries the node's `comment`, `color` and `buttonIcon` when present.
+Each `toolkits` entry is `{ classPath, path, name, actions }`. `classPath` names the linking Class or Table. An [action](#actions) carries `nodeId`, `label`, `nodeType` (automatic icon or `activeRow`), and any `comment`, `color` and `buttonIcon`.
 
 Each entry in `classLinks` is `{ classPath, name, paths }`: a Class holding the document, its display name, and the existing [other files](#what-a-class-links) it links, from the root. Each entry in `fields` is the [property type](#property-types) of one key, keyed and labeled by the key, so a host can draw that property as its type. `context` is the address of the document's closest scope's folder, and `typedIn` gives each typed key's.
 
@@ -941,7 +941,9 @@ Nodes run once their upstream nodes finish. For nodes included by [Execution](#e
 
 #### Disabled-node propagation
 
-**A disabled node never runs, and neither does any node it feeds.** A node whose `mode` is `disabled` gives nothing, and each node wired downstream of it, however far, is skipped: never run on a stand-in for the missing value, so a write downstream never empties or redirects. The graph marks what is left out, and an editor shows it, so a run still computes what the graph shows. A skipped node has not failed, and its outputs are absent. A node left out asks for no capability, gives no toolkit button, and holds no run input or result, so App mode shows no item for it.
+A node with `mode` set to `disabled` and every node it feeds transitively are left out. They give no outputs, failures, capability requests, toolkit actions or App mode inputs or results. The editor indicates these omissions.
+
+Skipping [Select Item](flow.md#selectitem) also skips every node fed by its `item` output, transitively. Other ports remain usable. In a zone this applies per item. If that branch reaches the End, omit the item from every slot. With all items omitted the End gives no outputs and its dependents are skipped.
 
 #### For Each zones
 
@@ -981,19 +983,19 @@ The fields exposed in [App mode](flow.md#app-mode) define a run's public inputs 
 
 ### Toolkit resolution
 
-Toolkit resolution runs on every read of a text document or Table in the space; a library's documents have none. Each [Class](#classes) holding the document as a row contributes the Flows it links, in its links' order, the Classes taken in path order: natural, ignoring case. A Flow reached twice is one toolkit, at its first place, and a link that is not an existing `.flow.html` file in the space gives none. A Flow's buttons are its Button nodes (see [Actions](#actions)). No toolkit means no buttons; several are presented in that order. A Table's own [links](#table-links) come first, in their order.
+Each read of a space document resolves its toolkits. Take the Table's own [links](#table-links) first, then the links of each [Class](#classes) holding the document, in natural case-insensitive Class path order. Keep existing `.flow.html` files in the space in link order, first occurrence only. Library documents have none.
 
 ### Actions
 
-Toolkit actions follow the [execution rules](#execution), with the branch and document binding defined here.
+A linked Flow contributes one action per included [Button](flow.md#button), and on Tables also per [Active Row](flow.md#activerow). Order by node position, top to bottom then left to right. Use the trimmed `buttonLabel` or `Button` for a button, the node label or `Active Row` for a trigger. Number repeated labels from ` (2)`.
 
-A Flow a document's [toolkit resolution](#toolkit-resolution) reaches is a toolkit. Each [`button`](flow.md#button) node that a run includes contributes one button. Its toolkit label is the trimmed `buttonLabel`, or `Button` when absent or blank, independent of the node's name (`label`). Each button carries its node's `comment` when present. Buttons are ordered top to bottom by position, then left to right. A repeated label takes ` (2)`, ` (3)` from its second use.
+Read the Flow afresh. Run the triggering node first, then every node reachable along its outgoing wires and all their dependencies, each once under [Execution](#execution). A failed trigger starts nothing else. Check Button requirements before asking for grants.
 
-**A click starts at its Button**: the Button runs before any other node starts, then every node a wire reaches from it runs, with every node their inputs reach, each once. If the Button fails, as with nothing selected under its `requireSelection`, nothing else starts and nothing is asked. No other node starts, so a model call on another button's branch is never made. The graph is read fresh at the click and its grants are asked for as in the graph, after the Button's checks.
+Bind a Button click to its document including unsaved edits and selected text or ticked Table rows. A Button run from the graph binds the document beside it. Later edits or cursor moves cannot retarget reads or writes. Editing the selected text invalidates a [replacement proposal](flow.md#replaceselection). Refuse private documents and stop when the document changes.
 
-**Where a click's work goes is an ending**: an ordinary node with no rule of its own, such as [`replaceSelection`](flow.md#replaceselection), which proposes text in place of the bound selection, [`showResult`](flow.md#showresult), which shows text under the button, and [`openToSide`](flow.md#opentoside), which opens a file beside the bound document. A click may end in several places; each ending acts when it runs, and a rejected proposal undoes no other. An ending that shows something does nothing when no one is present, and fails nothing. No ending moves the user off the document the click was made in.
+An Active Row tool follows the focused Table row independently of ticks while visible. A change of row or values replaces the pending run. Focus alone uses existing grants and permits only live nodes, [Show Result](flow.md#showresult) and [Select Item](flow.md#selectitem). Other actions must depend on a confirmed `item` from outside a zone. Permission prompts require explicit interaction.
 
-**A run is bound to the document the button was clicked in**, as it stood at the click: the whole file, unsaved edits included, and its selection, or in a Table the rows selected there. A later edit or selection change moves neither what `currentDocument` reads nor where `replaceSelection` proposes; a change the user makes inside the text being replaced drops that proposal. A private document is refused. Switching documents stops the run; its results are its exposed outputs in the part that ran. A Button run from its Flow's graph binds the document beside it likewise; no other run has one bound.
+Show exposed outputs from the branch and any Show Result text with the tool. [Open to Side](flow.md#opentoside) opens beside the bound document. Endings act independently without moving focus or rolling back one another. A display without a viewer has no effect.
 
 ### Patch
 

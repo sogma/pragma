@@ -268,8 +268,7 @@ export interface FlowAccess {
 
 /** The document a user started the run from, fixed at the moment they did:
  * a later edit neither changes what a node reads nor moves where a
- * replacement lands. Only a toolkit button binds one; a run from the graph
- * or from outside the app has none. */
+ * replacement lands. */
 export interface DocumentPort {
   readonly path: string;
   /** Whether anything was selected — known without reading the document. */
@@ -287,6 +286,16 @@ export interface DocumentPort {
    * they stood at the click, with each one's place in it from 0. Absent for
    * any other document. */
   readonly rows?: { columns: readonly TableColumn[]; rows: readonly TableRow[]; places?: readonly number[] };
+  /** The focused row and its place from 0, independent of any ticked rows. */
+  readonly activeRow?: { row: TableRow; place: number };
+}
+
+/** The host sees labels only. The executor keeps the original objects so
+ * two choices with identical labels can still give different rows. */
+export interface SelectItemRequest {
+  prompt: string;
+  options: string[];
+  allowSkip: boolean;
 }
 
 /** The Table a run's Button rows come from, as a Flow would declare it: the
@@ -435,6 +444,8 @@ export interface NodeExecutionContext {
    * aborted rather than left to finish and bill. */
   signal?: AbortSignal;
   document?: DocumentPort;
+  /** Returns a position from 1, or 0 to skip. */
+  selectItem?: (request: SelectItemRequest) => Promise<number>;
   /** Lines worth showing under a node after its run that are not outputs:
    * a result found again rather than paid for, a setting the provider
    * changed. Absent where no one reads them. */
@@ -1151,16 +1162,21 @@ function resolveBooleanInput(inputs: Record<string, PortValue>, node: FlowNodeIn
   return input?.type === "boolean" ? input.value : configBoolean(node, key);
 }
 
-function tableRecords(context: NodeExecutionContext, path: string, file: TableData) {
-  const prepared = prepareTable(file);
+function rowReader(context: NodeExecutionContext, path: string, columns: readonly TableColumn[]) {
   const address = addressOf(context, path);
   const value = documentValues(context.flowPath, path);
-  function rowAt(index: number): Record<string, string> {
-    const { values } = file.rows[index];
-    const row = Object.fromEntries(file.columns.map(({ id, type }) => [id, value(type, values[id] ?? "")]));
-    placeRow(row, address, index, prepared.rowIdAt(index));
+  function record({ values }: TableRow, index?: number, rowId?: string): Record<string, string> {
+    const row = Object.fromEntries(columns.map(({ id, type }) => [id, value(type, values[id] ?? "")]));
+    if (index !== undefined && index >= 0) placeRow(row, address, index, rowId);
     return row;
   }
+  return { address, value, record };
+}
+
+function tableRecords(context: NodeExecutionContext, path: string, file: TableData) {
+  const prepared = prepareTable(file);
+  const { address, value, record } = rowReader(context, path, file.columns);
+  const rowAt = (index: number) => record(file.rows[index], index, prepared.rowIdAt(index));
   return { address, value, rowAt };
 }
 
@@ -2605,6 +2621,60 @@ const replaceSelection: NodeExecutor = async (_node, inputs, context) => {
   return {};
 };
 
+const activeRow: NodeExecutor = async (_node, _inputs, context, wired) => {
+  const document = boundDocument(context);
+  const table = rowsTableOf(document);
+  const active = document.activeRow;
+  if (!table || !document.rows || !active) throw new NeedsUserError("Focus a row in a Table first");
+  const outputs: Record<string, PortValue> = { path: outputPath(context, table) };
+  if (wired && !wired.has("row")) return outputs;
+  if (!(await context.ensureCapability({ type: "readCurrentDocument" }))) {
+    throw new Error("Permission denied to read the open document");
+  }
+  document.read();
+  const { record } = rowReader(context, table, document.rows.columns);
+  outputs.row = { type: "object", value: record(active.row, active.place, active.row.id) };
+  return outputs;
+};
+
+function itemLabel(item: unknown, index: number, template: string): string {
+  const object = typeof item === "object" && item !== null;
+  if (!template.trim()) return object ? JSON.stringify(item) : String(item);
+  return fillPlaceholders(template, (key, format) => {
+    if (format !== undefined) return undefined;
+    if (key === "index") return String(index + 1);
+    if (!object) return key === "item" ? String(item) : undefined;
+    if (!Array.isArray(item) && Object.hasOwn(item, key)) return fieldText(item as Record<string, unknown>, key);
+    return undefined;
+  });
+}
+
+const selectItem: NodeExecutor = async (node, inputs, context) => {
+  const items = inputs.list?.type === "object" ? inputs.list.value : undefined;
+  if (!Array.isArray(items)) throw new Error("Select Item needs a list");
+  let index = 0;
+  if (items.length) {
+    if (!context.selectItem) throw new NeedsUserError("Select Item needs a user to choose an item");
+    const template = resolveTextInput(inputs, node, "template", context);
+    const allowSkip = resolveBooleanInput(inputs, node, "allow_skip");
+    index = await context.selectItem({
+      prompt: resolveTextInput(inputs, node, "prompt", context).trim() || "Select an item",
+      options: items.map((item, i) => itemLabel(item, i, template)),
+      allowSkip,
+    });
+    context.signal?.throwIfAborted();
+    if (!Number.isSafeInteger(index) || index < (allowSkip ? 0 : 1) || index > items.length) {
+      throw new Error("Select an item from the list");
+    }
+  }
+  const outputs: Record<string, PortValue> = {
+    index: { type: "number", value: index },
+    selected: { type: "boolean", value: index !== 0 },
+  };
+  if (index) outputs.item = { type: "object", value: items[index - 1] };
+  return outputs;
+};
+
 // A list shows a line per entry, as Replace Selection steps through one. With
 // no button behind the run, the text it passes on is all there is to show.
 const showResult: NodeExecutor = async (_node, inputs, context) => {
@@ -2652,15 +2722,8 @@ const button: NodeExecutor = async (node, _inputs, context, wired) => {
   const ticked = document.rows;
   const table = rowsTableOf(document);
   if (ticked && table && reads("selected_rows")) {
-    const value = documentValues(context.flowPath, table);
-    const address = addressOf(context, table);
-    const handed = ticked.rows.map((row) =>
-      Object.fromEntries(ticked.columns.map((column) => [column.id, value(column.type, row.values[column.id] ?? "")])),
-    );
-    handed.forEach((row, index) => {
-      const place = ticked.places?.[index];
-      if (place !== undefined && place >= 0) placeRow(row, address, place, ticked.rows[index]?.id);
-    });
+    const { record } = rowReader(context, table, ticked.columns);
+    const handed = ticked.rows.map((row, index) => record(row, ticked.places?.[index], row.id));
     outputs.selected_rows = { type: "object", value: handed };
   }
   if (reads("selection") || reads("raw")) {
@@ -2741,6 +2804,8 @@ export const NODE_EXECUTORS: Record<string, NodeExecutor> = {
   templateVariables,
   currentDocument,
   replaceSelection,
+  activeRow,
+  selectItem,
   showResult,
   button,
   openToSide,

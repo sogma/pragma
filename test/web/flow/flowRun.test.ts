@@ -1011,6 +1011,55 @@ describe("flowRun permissions", () => {
   });
 });
 
+describe("flowRun Select Item", () => {
+  function chooseTitle() {
+    vi.mocked(requestFlowRead).mockResolvedValue({
+      kind: "table",
+      columns: [{ id: "title", type: "text", label: "Title" }],
+      rows: ["First", "Second"].map((title) => ({ values: { title } })),
+    });
+    return setUp({
+      nodes: [
+        node("rows", "loadTableRows", { tablePath: "titles.table.html" }),
+        node("pick", "selectItem", { prompt: "Pick a title", template: "{{title}}", allow_skip: "true" }),
+        node("title", "getField", { field1Key: "title" }),
+        node("show", "showResult"),
+      ],
+      edges: [
+        { id: "a", source: "rows", sourcePort: "rows", target: "pick", targetPort: "list" },
+        { id: "b", source: "pick", sourcePort: "item", target: "title", targetPort: "object" },
+        { id: "c", source: "title", sourcePort: "field_1", target: "show", targetPort: "text" },
+      ],
+    });
+  }
+
+  it.each([false, true])("waits for a choice and passes on its row, App mode %s", async (app) => {
+    const { flowRun, deps } = chooseTitle();
+    deps.appMode.isActive.mockReturnValue(app);
+    const running = flowRun.run();
+    await vi.waitFor(() => expect(deps.dialog.isOpen()).toBe(true));
+    const radios = document.querySelectorAll<HTMLInputElement>(".flow-item-choice input");
+    expect(document.activeElement).toBe(radios[0]);
+    radios[1].click();
+    document.querySelector<HTMLButtonElement>(".flow-item-choice .primary")?.click();
+    await running;
+    expect(deps.dialog.isOpen()).toBe(false);
+    expect(shownReplies(deps.cards.showRunResult, "show")).toContain("Second");
+  });
+
+  it.each(["escape", "cancel"])("stops without answering on %s", async (how) => {
+    const { flowRun, deps, lastRuns } = chooseTitle();
+    const running = flowRun.run();
+    await vi.waitFor(() => expect(deps.dialog.isOpen()).toBe(true));
+    if (how === "escape") deps.dialog.escape();
+    else lastRuns()[0].cancel();
+    await running;
+    expect(deps.dialog.isOpen()).toBe(false);
+    expect(vi.mocked(logRun).mock.calls.at(-1)?.[0]).toMatchObject({ event: "end", outcome: "cancelled" });
+    expect(shownReplies(deps.cards.showRunResult, "show")).toEqual([]);
+  });
+});
+
 describe("flowRun For Each zones", () => {
   // Three rows, each summarized by a model call, joined after the zone.
   const summaries = (): FlowGraph => ({

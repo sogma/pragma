@@ -13,6 +13,7 @@ export interface TableAtClick {
   rows: readonly TableRow[];
   // Each row's place in the Table, from 0, as Update Row finds it again.
   places: readonly number[];
+  activeRow?: { row: TableRow; place: number };
   private: boolean;
 }
 

@@ -13,8 +13,11 @@ import { isTableFile } from "../../src/protocol/types.ts";
 import { displayName } from "../core/paths.ts";
 import { entryIconAt } from "../core/spaceTree.ts";
 import { applyButtonAppearance } from "../flow/controls.ts";
+import { rowTool } from "../flow/rowTool.ts";
 import type { ToolkitInvocation, ToolkitRow } from "../flow/toolkitAction.ts";
 import { createToolkitRuns } from "../flow/toolkitRuns.ts";
+import type { TableRowFocus } from "../lib/activeTableRow.ts";
+import { DisposableStore } from "../lib/disposable.ts";
 import { el } from "../lib/dom.ts";
 import type { OpenPlace } from "../lib/openPlace.ts";
 import { createOutcomeLine } from "../lib/outcomeLine.ts";
@@ -36,6 +39,7 @@ export interface ToolkitPanelElements {
 }
 
 export interface ToolkitPanelDeps {
+  rowFocus?(): TableRowFocus | undefined;
   /** The document a button acts on and the editor group it is open in —
    * captured at the click, so the run keeps acting on that document (or
    * fails) wherever focus goes. Undefined when no text document or Table is
@@ -68,6 +72,7 @@ export interface ToolkitPanel {
 }
 
 export function createToolkitPanel(elements: ToolkitPanelElements, deps: ToolkitPanelDeps): ToolkitPanel {
+  let rowTools = new DisposableStore();
   let toolkitsShown = false;
   // The document the panel shows, whose runs list under its buttons.
   let shown: string | undefined;
@@ -93,22 +98,31 @@ export function createToolkitPanel(elements: ToolkitPanelElements, deps: Toolkit
     elements.buttons.toggleAttribute("data-empty", !toolkitsShown && runs.element.hasAttribute("data-empty"));
   }
 
+  function invocationFor(toolkit: TextToolkitInfo, { path, source, group }: DocumentBinding): ToolkitInvocation {
+    const tabs = deps.tabs();
+    return {
+      flow: { path: toolkit.path, name: toolkit.name },
+      path,
+      source,
+      openToSide: (file) => tabs.openBeside(file, group),
+      wrote: (file) => void tabs.reloadPath(file),
+    };
+  }
+
   function runButton(toolkit: TextToolkitInfo, action: FlowAction): void {
     const target = deps.target();
     if (!target) return;
-    const { path, source, group } = target;
+    const { path, group } = target;
     const tabs = deps.tabs();
     let stop = (_reason: string) => {};
-    const openToSide = (file: string) => tabs.openBeside(file, group);
+    const invocation = invocationFor(toolkit, target);
     const listed = runs.add({
       label: action.label,
       document: path,
       flowPath: toolkit.path,
       stop: (why) => stop(why),
-      openToSide,
+      openToSide: invocation.openToSide,
     });
-    const wrote = (file: string) => void tabs.reloadPath(file);
-    const invocation = { flow: { path: toolkit.path, name: toolkit.name }, path, source, openToSide, wrote };
     const run = deps.start(invocation, action.nodeId, listed);
     stop = run.stop;
     // The run's document access is bound to its group's pane, so the run
@@ -152,6 +166,8 @@ export function createToolkitPanel(elements: ToolkitPanelElements, deps: Toolkit
   }
 
   function render(toolkits: readonly TextToolkitInfo[]): void {
+    rowTools.dispose();
+    rowTools = new DisposableStore();
     elements.buttons.innerHTML = "";
     results.clear();
 
@@ -220,7 +236,25 @@ export function createToolkitPanel(elements: ToolkitPanelElements, deps: Toolkit
         body.hidden = !body.hidden;
         toggle.setAttribute("aria-expanded", String(!body.hidden));
       });
-      for (const action of toolkit.actions) body.appendChild(runButtonFor(action, () => runButton(toolkit, action)));
+      for (const action of toolkit.actions) {
+        if (action.nodeType !== "activeRow") {
+          body.appendChild(runButtonFor(action, () => runButton(toolkit, action)));
+          continue;
+        }
+        const focus = deps.rowFocus?.();
+        if (focus && shown) {
+          const tool = rowTools.add(
+            rowTool(focus, action.label, (activeRow, hooks) => {
+              if (deps.rowFocus?.() !== focus) return;
+              const target = deps.target();
+              if (!target || target.path !== shown || target.source.kind !== "table" || !target.source.at.activeRow)
+                return;
+              return deps.start({ ...invocationFor(toolkit, target), activeRow }, action.nodeId, hooks);
+            }),
+          );
+          body.appendChild(tool.element);
+        }
+      }
 
       section.append(header, body);
       elements.buttons.appendChild(section);
@@ -249,6 +283,7 @@ export function createToolkitPanel(elements: ToolkitPanelElements, deps: Toolkit
     runFromColumn(toolkit, action) {
       // Progress, cancellation and questions that pause a run live here.
       deps.reveal();
+      if (action.nodeType === "activeRow") return;
       runButton(toolkit, action);
     },
     setToolkits(next, document) {

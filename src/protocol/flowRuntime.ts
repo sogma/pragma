@@ -3,7 +3,7 @@
 
 import { isAgentModelRef } from "./agentSetup.ts";
 import { shortDigest } from "./canonical.ts";
-import { analyzeFlow, type PreparedRun, prepareRun } from "./flowCompile.ts";
+import { analyzeFlow, itemConsumers, type PreparedRun, prepareRun } from "./flowCompile.ts";
 import {
   APPLET_NEEDS_WINDOW,
   forEachItems,
@@ -353,6 +353,14 @@ export async function runPrepared(
     ...(failedOutputs.size > 0 ? { outputFailures: outputFailures() } : {}),
   });
   const done = new Set<string>();
+  function skipChoice(node: FlowNodeInstance, result: Record<string, PortValue>): void {
+    if (node.type !== "selectItem" || result.selected?.type !== "boolean" || result.selected.value) return;
+    for (const id of itemConsumers(graph, node.id)) {
+      if (done.has(id)) continue;
+      skipped.set(id, node.id);
+      done.add(id);
+    }
+  }
   // Before anything is given: a node disabled since the last run gives
   // nothing, even to a Generate that would otherwise take its outputs.
   for (const [id, disabled] of prepared.leftOut) {
@@ -364,6 +372,7 @@ export async function runPrepared(
     const given = prepared.given.get(node.id);
     if (!given) continue;
     outputs.set(node.id, given);
+    skipChoice(node, given);
     done.add(node.id);
   }
 
@@ -375,6 +384,9 @@ export async function runPrepared(
       }
       if (need === "window" && !context.computeApplet) {
         fail(nodeId, { reason: "needsUser", message: APPLET_NEEDS_WINDOW });
+      }
+      if (need === "choice" && !context.selectItem) {
+        fail(nodeId, { reason: "needsUser", message: "Select Item needs a user to choose an item" });
       }
     }
     for (const { nodeId, message } of problems) fail(nodeId, { reason: "node", message });
@@ -502,6 +514,7 @@ export async function runPrepared(
     }
     const word: "Row" | "Item" = itemWord(graph, forEachId) === "row" ? "Row" : "Item";
     const run: ZoneRun = { items: Array.from({ length: items.length }, () => undefined), stopped: false };
+    const omitted = new Set<number>();
     zoneRuns.set(forEachId, run);
     hooks?.onNodeStart?.(forEachId);
 
@@ -569,7 +582,9 @@ export async function runPrepared(
         if (shown && !errors.has(id)) fail(id, { reason, message: `${word} ${index + 1}: ${message}` });
       };
       let generated = false;
+      const bypass = new Set<string>();
       for (const id of order) {
+        if (bypass.has(id)) continue;
         const node = nodesById.get(id) as FlowNodeInstance;
         const turn = turns.get(id);
         if (turn && !failedFirst) await turn.comes;
@@ -624,6 +639,10 @@ export async function runPrepared(
         };
         try {
           const result = await executor(node, inputs, watched, wired.get(id) ?? new Set());
+          if (node.type === "selectItem" && result.selected?.type === "boolean" && !result.selected.value) {
+            for (const next of itemConsumers(graph, id)) bypass.add(next);
+            if (zone.end && bypass.has(zone.end)) omitted.add(index);
+          }
           item.outputs.set(id, result);
           outputs.set(id, result);
           if (fingerprint) {
@@ -678,6 +697,7 @@ export async function runPrepared(
     for (const id of order) {
       const shown = last?.outputs.get(id);
       if (shown) outputs.set(id, shown);
+      else if (omitted.size) outputs.delete(id);
       const fingerprint = last?.fingerprints.get(id);
       if (fingerprint) fingerprints.set(id, fingerprint);
       if (context.signal?.aborted && !outputs.has(id) && !errors.has(id)) fail(id, stopped(context.signal));
@@ -688,7 +708,7 @@ export async function runPrepared(
     done.add(forEachId);
     if (run.stopped) context.report?.(forEachId, [`Stopped after ${word.toLowerCase()} ${next}`]);
     hooks?.onNodeFinish?.(forEachId, progress());
-    settleEnd(zone, run, items.length, word);
+    settleEnd(zone, run, items.length, word, omitted);
   }
 
   // The End collects each finished item's values into lists, in item order.
@@ -696,7 +716,7 @@ export async function runPrepared(
   // empty list gives each slot its value for no items and runs on, as an
   // empty Table's rows do without a zone; only a list whose every item
   // failed gives nothing, and what the End feeds is skipped.
-  function settleEnd(zone: FlowZone, run: ZoneRun, total: number, word: string): void {
+  function settleEnd(zone: FlowZone, run: ZoneRun, total: number, word: string, omitted: Set<number>): void {
     const end = zone.end;
     if (end === undefined || done.has(end)) return;
     done.add(end);
@@ -728,6 +748,7 @@ export async function runPrepared(
     const finished: number[] = [];
     const failed: number[] = [];
     run.items.forEach((item, index) => {
+      if (omitted.has(index) && !item?.errors.size) return;
       if (item && item.errors.size === 0) finished.push(index);
       else if (item) failed.push(index);
     });
@@ -869,7 +890,9 @@ export async function runPrepared(
 
       hooks?.onNodeStart?.(node.id);
       try {
-        outputs.set(node.id, await executor(node, inputs, contextFor(node.id), wired.get(node.id) ?? new Set()));
+        const result = await executor(node, inputs, contextFor(node.id), wired.get(node.id) ?? new Set());
+        outputs.set(node.id, result);
+        skipChoice(node, result);
         if (fingerprint) fingerprints.set(node.id, fingerprint);
       } catch (error) {
         if (context.signal?.aborted) fail(node.id, stopped(context.signal));

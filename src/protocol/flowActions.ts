@@ -62,17 +62,21 @@ export function flowActions(graph: FlowGraph, definitions: FlowNodeDefinitions =
   const seen = new Map<string, number>();
   const leftOut = nodesLeftOut(graph);
   return graph.nodes
-    .filter((node) => definitionOf(node.type, definitions)?.action && !leftOut.has(node.id))
+    .filter((node) => {
+      const definition = definitionOf(node.type, definitions);
+      return (definition?.action || definition?.type === "activeRow") && !leftOut.has(node.id);
+    })
     .sort((a, b) => a.position.y - b.position.y || a.position.x - b.position.x)
     .map((node) => {
-      const label = buttonLabel(node, definitions);
+      const row = node.type === "activeRow";
+      const label = (row && node.label?.trim()) || buttonLabel(node, definitions);
       const count = (seen.get(label) ?? 0) + 1;
       seen.set(label, count);
       return {
         nodeId: node.id,
         label: count === 1 ? label : `${label} (${count})`,
         ...(node.comment ? { comment: node.comment } : {}),
-        nodeType: buttonGlyphType(graph, node.id, definitions),
+        nodeType: row ? node.type : buttonGlyphType(graph, node.id, definitions),
         ...(node.buttonIcon ? { buttonIcon: node.buttonIcon } : {}),
         ...(node.color ? { color: node.color } : {}),
       };

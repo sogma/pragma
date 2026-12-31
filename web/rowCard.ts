@@ -56,6 +56,7 @@ export interface RowCardDeps {
   arrangeable(): boolean;
   /** The card arranged anew, for the pane to save. */
   arrange(tiles: CardTile[]): void;
+  shown?(index: number): void;
   /** The card closed on the row at `index`, for the pane to show again. */
   closed(index: number): void;
   /** The card is closing, however it closes, even where the pane shows
@@ -153,6 +154,7 @@ export function createRowCard(deps: RowCardDeps): RowCard {
     },
     shown(index) {
       last = index;
+      deps.shown?.(index);
       deps.host.focus({ preventScroll: true });
     },
     closing: () => deps.closing?.(),

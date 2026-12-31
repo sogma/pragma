@@ -463,8 +463,8 @@ describe("a Button's click", () => {
       const matches = [
         [],
         [],
-        [{ ...memory.rows[3].values, match_score: 88 }],
-        [{ ...memory.rows[5].values, match_score: 79 }],
+        [{ ...memory.rows[4].values, match_score: 88 }],
+        [{ ...memory.rows[6].values, match_score: 79 }],
       ];
       expect(shown.map((line) => JSON.parse(line))).toEqual(
         places.map((place) => ({
@@ -472,6 +472,60 @@ describe("a Button's click", () => {
           matches: { type: "object", value: matches[place] },
         })),
       );
+    },
+  );
+
+  it.each([2, 0])(
+    "applies choice %i only to the active passage in a copy of the translation project",
+    async (index) => {
+      const table = await templateTable("passages.table.html");
+      const memory = await templateTable("memory.table.html");
+      expect(table.links).toContain("tools/choose-translation.flow.html");
+      const { graph } = await templateFlow("choose-translation.flow.html");
+      expect(flowActions(graph)).toMatchObject([{ nodeId: "focus", nodeType: "activeRow" }]);
+      const run = context(false);
+      const path = "clients/Lodge/passages.table.html";
+      run.flowPath = "clients/Lodge/tools/choose-translation.flow.html";
+      run.document = {
+        path,
+        hasSelection: false,
+        read: () => ({ content: "", selection: "" }),
+        rows: { columns: table.columns, rows: [table.rows[0]], places: [0] },
+        activeRow: { row: table.rows[2], place: 2 },
+        replaceSelection: vi.fn(),
+        showResult: vi.fn(),
+      };
+      answerReads(run, { "../memory.table.html": memory });
+      run.selectItem = vi.fn(async () => index);
+      vi.mocked(run.access.updateRow).mockResolvedValue({ path });
+      const analysis = analyzeFlow(graph);
+      const prepared = prepareRun(analysis, {
+        flowPath: run.flowPath,
+        target: { kind: "activeRow", nodeId: "focus" },
+        rowsTable: rowsTableOf(run.document),
+      });
+      assert.isDefined(prepared);
+      const result = await runPrepared(prepared, run);
+      expect([...result.errors]).toEqual([]);
+      expect(run.selectItem).toHaveBeenCalledWith(
+        expect.objectContaining({
+          allowSkip: true,
+          options: [expect.stringContaining("88% match\nWinter"), expect.stringContaining("65% match\nSpring")],
+        }),
+      );
+      if (index) {
+        expect(run.access.updateRow).toHaveBeenCalledExactlyOnceWith("flow", run.flowPath, `space:${path}`, {
+          match: table.rows[2].values,
+          id: table.rows[2].id,
+          place: 2,
+          onlyUnchanged: true,
+          values: { status: "Drafted", translation: memory.rows[0].values.translation },
+        });
+      } else {
+        expect(run.access.updateRow).not.toHaveBeenCalled();
+        expect(result.skipped.get("spanish")).toBe("choose");
+        expect(result.skipped.get("draft")).toBe("choose");
+      }
     },
   );
 

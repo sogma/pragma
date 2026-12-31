@@ -4188,6 +4188,123 @@ const nodeOf = (type: string, config: Record<string, unknown>): FlowNodeInstance
   config,
 });
 
+describe("Active Row", () => {
+  const active = nodeOf("activeRow", {});
+  const table = () => ({
+    path: "work/samples.table.html",
+    hasSelection: false,
+    read: vi.fn(() => ({ content: "", selection: "" })),
+    replaceSelection: vi.fn(),
+    showResult: vi.fn(),
+    rows: {
+      columns: [
+        { id: "source", type: "text" as const, label: "Source" },
+        { id: "picture", type: "media" as const, label: "Picture" },
+      ],
+      rows: [{ values: { source: "ticked" } }],
+    },
+    activeRow: { row: { id: "r2", values: { source: "in focus", picture: "example.png" } }, place: 1 },
+  });
+
+  it("gives the row in focus, keeping its identity and resolving its paths against the Table", async () => {
+    const run = context({ document: table(), flowPath: "tools/check.flow.html" });
+    const { row, path } = await NODE_EXECUTORS.activeRow(active, {}, run, new Set(["row", "path"]));
+    expect(path).toEqual(textOf("/work/samples.table.html"));
+    expect(row).toEqual({ type: "object", value: { source: "in focus", picture: "/work/example.png" } });
+    expect(rowPlace(row.type === "object" && row.value)).toEqual({
+      table: "space:work/samples.table.html",
+      index: 1,
+      id: "r2",
+    });
+    expect(run.ensureCapability).toHaveBeenCalledWith({ type: "readCurrentDocument" });
+    expect(run.document?.read).toHaveBeenCalledOnce();
+  });
+
+  it("asks nothing when only path is wired or when the Table has no active row", async () => {
+    const document = table();
+    const run = context({ document });
+    expect(await NODE_EXECUTORS.activeRow(active, {}, run, new Set(["path"]))).toEqual({
+      path: textOf("/work/samples.table.html"),
+    });
+    run.document = { ...document, activeRow: undefined };
+    await expect(NODE_EXECUTORS.activeRow(active, {}, run)).rejects.toThrow(/Focus a row/);
+    expect(run.ensureCapability).not.toHaveBeenCalled();
+    expect(document.read).not.toHaveBeenCalled();
+  });
+
+  it("requires permission and a readable Table before returning the row", async () => {
+    const document = table();
+    const denied = context({ document, ensureCapability: async () => false });
+    await expect(NODE_EXECUTORS.activeRow(active, {}, denied)).rejects.toThrow(/Permission denied/);
+    expect(document.read).not.toHaveBeenCalled();
+    document.read.mockImplementation(() => {
+      throw new Error("private Table");
+    });
+    await expect(NODE_EXECUTORS.activeRow(active, {}, context({ document }))).rejects.toThrow("private Table");
+  });
+});
+
+describe("Select Item", () => {
+  const pick = nodeOf("selectItem", {
+    prompt: "Choose",
+    template: "{{index}} · {{source}}\n{{match_score}}%",
+    allow_skip: "true",
+  });
+  const listOf = (...value: unknown[]): PortValue => ({ type: "object", value });
+  const skipped = { index: { type: "number", value: 0 }, selected: { type: "boolean", value: false } };
+
+  it("formats once, passing only labels to the host and keeping the chosen object intact", async () => {
+    const first = { source: "{{source}}", translation: "one", match_score: 97 };
+    const second = { ...first, translation: "two" };
+    const selectItem = vi.fn(async () => 2);
+    const outputs = await NODE_EXECUTORS.selectItem(pick, { list: listOf(first, second) }, context({ selectItem }));
+    expect(selectItem).toHaveBeenCalledWith({
+      prompt: "Choose",
+      options: ["1 · {{source}}\n97%", "2 · {{source}}\n97%"],
+      allowSkip: true,
+    });
+    expect(outputs.index).toEqual({ type: "number", value: 2 });
+    expect(outputs.selected).toEqual({ type: "boolean", value: true });
+    expect(outputs.item.type === "object" && outputs.item.value).toBe(second);
+  });
+
+  it("lets a wired blank and false override stored fields and refuses a disallowed skip", async () => {
+    const selectItem = vi.fn(async () => 0);
+    const inputs = {
+      list: listOf("A", "B"),
+      prompt: textOf(""),
+      template: textOf(""),
+      allow_skip: { type: "boolean", value: false } as const,
+    };
+    await expect(NODE_EXECUTORS.selectItem(pick, inputs, context({ selectItem }))).rejects.toThrow(/from the list/);
+    expect(selectItem).toHaveBeenCalledWith({ prompt: "Select an item", options: ["A", "B"], allowSkip: false });
+  });
+
+  it("skips without giving an item, asking only for a nonempty list", async () => {
+    const selectItem = vi.fn(async () => 0);
+    expect(await NODE_EXECUTORS.selectItem(pick, { list: listOf() }, context({ selectItem }))).toEqual(skipped);
+    expect(selectItem).not.toHaveBeenCalled();
+    expect(
+      await NODE_EXECUTORS.selectItem(
+        pick,
+        { list: listOf("one"), template: textOf("{{item}}") },
+        context({ selectItem }),
+      ),
+    ).toEqual(skipped);
+    expect(selectItem).toHaveBeenCalledWith({ prompt: "Choose", options: ["one"], allowSkip: true });
+  });
+
+  it("refuses a non-list, missing host or invalid choice", async () => {
+    const inputs = { list: listOf("one") };
+    await expect(NODE_EXECUTORS.selectItem(pick, { list: textOf("one") }, context())).rejects.toThrow(/list/);
+    await expect(NODE_EXECUTORS.selectItem(pick, inputs, context())).rejects.toThrow(/needs a user/);
+    for (const index of [-1, 0.5, 2]) {
+      const run = context({ selectItem: async () => index });
+      await expect(NODE_EXECUTORS.selectItem(pick, inputs, run)).rejects.toThrow(/from the list/);
+    }
+  });
+});
+
 describe("Join Text", () => {
   const join = (config: Record<string, unknown>, inputs: Record<string, PortValue> = {}) =>
     NODE_EXECUTORS.joinText(nodeOf("joinText", { separator: ", ", ...config }), inputs, context());

@@ -24,12 +24,24 @@ import { BUTTON_ICONS } from "./buttonIcons.ts";
 // Keep text selectable on a locked Flow. A disabled text box or an
 // inert tile would also block copying the value.
 export function lockFieldControls(field: HTMLElement): void {
-  for (const control of field.querySelectorAll<HTMLInputElement | HTMLSelectElement | HTMLButtonElement>(
-    "input, select, button",
-  )) {
-    if (control instanceof HTMLInputElement && control.type === "text") control.readOnly = true;
+  for (const control of field.querySelectorAll<
+    HTMLInputElement | HTMLTextAreaElement | HTMLSelectElement | HTMLButtonElement
+  >("input, textarea, select, button")) {
+    if (control instanceof HTMLTextAreaElement || (control instanceof HTMLInputElement && control.type === "text"))
+      control.readOnly = true;
     else control.disabled = true;
   }
+}
+
+export function createTextWidget(widget: FlowNodeInputWidget, value: string, save: (value: string) => void) {
+  const input = widget.multiline ? document.createElement("textarea") : document.createElement("input");
+  if (input instanceof HTMLTextAreaElement) input.rows = 3;
+  else input.type = "text";
+  input.className = "form-input";
+  input.value = value;
+  input.placeholder = widget.placeholder ?? "";
+  input.addEventListener("input", () => save(input.value));
+  return input;
 }
 
 // Applies (or clears) a node's color. The card carries it as --node-color
@@ -174,6 +186,7 @@ export function formLabel(label: string): string {
 // Why a run left a node out, as its card says: the disabled node feeding it.
 export function skippedText(graph: FlowGraph, disabledId: string): string {
   const disabled = graph.nodes.find((node) => node.id === disabledId);
+  if (disabled?.type === "selectItem" && disabled.mode !== "disabled") return "Skipped because no item was chosen";
   return `Skipped: ${disabled ? nodeLabel(disabled) : disabledId} is disabled`;
 }
 

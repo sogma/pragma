@@ -53,11 +53,35 @@ export function createToolkitRunner(deps: ToolkitRunnerDeps): ToolkitRunner {
         permissions.unmount(); // closes a grant prompt the run is waiting on
       };
       going.add(stop);
-      const work = deps.fileWork.start("Running", invocation.flow.path, invocation.path);
-      const running = runToolkitAction(invocation, actionId, { permissions, work, ...deps }, controller.signal, row);
+      // A row tool can wait for a choice as long as the Table stays open.
+      // Only its confirmed action belongs on the document's status bar.
+      const begin = () => deps.fileWork.start("Running", invocation.flow.path, invocation.path);
+      let work = invocation.activeRow ? undefined : begin();
+      const onRow = invocation.activeRow && row?.selectItem;
+      const hooks = onRow
+        ? {
+            ...row,
+            selectItem: async (...args: Parameters<typeof onRow>) => {
+              const choice = await onRow(...args);
+              if (choice && !controller.signal.aborted) work ??= begin();
+              return choice;
+            },
+          }
+        : row;
+      const running = runToolkitAction(
+        invocation,
+        actionId,
+        {
+          permissions,
+          work: { callStarted: (model) => work?.callStarted(model), callEnded: (model) => work?.callEnded(model) },
+          ...deps,
+        },
+        controller.signal,
+        hooks,
+      );
       const done = running.finally(() => {
         going.delete(stop);
-        work.end();
+        work?.end();
         permissions.dispose();
       });
       return { done, stop };

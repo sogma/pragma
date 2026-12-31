@@ -146,6 +146,7 @@
 @import "./styles/tile-grid.css" layer(components);
 @import "./styles/flow/app-mode-arrange.css" layer(components);
 @import "./styles/flow/jobs.css" layer(components);
+@import "./styles/flow/item-choice.css" layer(components);
 @import "./styles/flow/review.css" layer(components);
 @import "./styles/data-table.css" layer(components);
 @import "./styles/in-place-value.css" layer(components);

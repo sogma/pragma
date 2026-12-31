@@ -4,7 +4,7 @@
 // reads it, and its grants are asked for as it starts through the toolkit
 // runner's permissions, as the graph asks through its own.
 import type { FileResponse } from "../../src/protocol/api.ts";
-import { analyzeFlow, type PreparedRun, prepareRun } from "../../src/protocol/flowCompile.ts";
+import { analyzeFlow, itemConsumers, type PreparedRun, prepareRun } from "../../src/protocol/flowCompile.ts";
 import {
   buttonStop,
   clipFile,
@@ -12,10 +12,12 @@ import {
   type PortValue,
   promptMediaSummary,
   rowsTableOf,
+  type SelectItemRequest,
 } from "../../src/protocol/flowExecutors.ts";
 import { flowRunOutputs, nodeLabel } from "../../src/protocol/flowInputs.ts";
 import { FLOW_NODE_REGISTRY } from "../../src/protocol/flowNodes.ts";
 import { type RunHooks, type RunResult, runPrepared } from "../../src/protocol/flowRuntime.ts";
+import { holdsGrant } from "../../src/protocol/folderGrants.ts";
 import { withSetupNeed } from "../../src/protocol/setupNeed.ts";
 import type { TokenUsage } from "../../src/protocol/tokenUsage.ts";
 import type { FlowGraph, FlowNodeInstance } from "../../src/protocol/types.ts";
@@ -28,7 +30,7 @@ import type { FileNotices } from "../services/fileNotices.ts";
 import type { Work } from "../services/fileWork.ts";
 import { failedCallEntry, logRunUsage, type ModelConsole } from "../services/modelConsole.ts";
 import type { ModelLists } from "../services/modelLists.ts";
-import type { PermissionSubject, Permissions } from "../services/permissions.ts";
+import type { PermissionSubject, Permissions, PromptCapability } from "../services/permissions.ts";
 import { createAppletCalls } from "./appletCalls.ts";
 import { createFlowContext, type EnsureAgent, type JobStarting } from "./browserEnvironment.ts";
 import { resultTreePath } from "./flowPaths.ts";
@@ -41,6 +43,8 @@ import {
 } from "./flowPermissions.ts";
 
 export interface ToolkitInvocation {
+  /** Only a press on the row tool may bring up a grant prompt on focus. */
+  activeRow?: "follow" | "review";
   flow: { path: string; name: string };
   // The document the button was clicked in.
   path: string;
@@ -65,6 +69,7 @@ export interface ToolkitAsk {
  * before a zone's other items start, answering false once `signal` stops the
  * run, and what hears the nodes running in it, by label. */
 export interface ToolkitRow {
+  selectItem?(request: SelectItemRequest, signal: AbortSignal): Promise<number>;
   jobStarting?: JobStarting;
   ask?(ask: ToolkitAsk, signal: AbortSignal): Promise<boolean>;
   running?(nodes: readonly string[]): void;
@@ -76,6 +81,29 @@ export interface ToolkitRow {
 export interface ToolkitRun {
   lines: string[];
   warnings: string[];
+  emptyChoice?: boolean;
+}
+
+// Check the fresh branch, including dependencies on other branches. A
+// checked box, the score or a false "selected" still gives a value on Skip.
+function checkRowBranch(prepared: PreparedRun): void {
+  const { graph, leftOut, lead } = prepared;
+  const confirmed = new Set<string>();
+  for (const node of graph.nodes) {
+    if (node.type !== "selectItem" || leftOut.has(node.id) || prepared.ownedBy.has(node.id)) continue;
+    for (const id of itemConsumers(graph, node.id)) confirmed.add(id);
+  }
+  for (const node of graph.nodes) {
+    if (node.id === lead || leftOut.has(node.id) || confirmed.has(node.id)) continue;
+    if (node.type === "selectItem" || node.type === "showResult" || FLOW_NODE_REGISTRY[node.type]?.live) continue;
+    throw new Error(`${nodeLabel(node)} cannot run on row focus. Connect it after the item output of Select Item.`);
+  }
+}
+
+export class RowAccessRequired extends Error {
+  constructor() {
+    super("Allow this Flow to look up the active row.");
+  }
 }
 
 export interface ToolkitActionDeps {
@@ -134,6 +162,7 @@ function tablePort(path: string, at: TableAtClick, shown: string[]): BoundDocume
     path,
     hasSelection: false,
     rows: { columns: at.columns, rows: at.rows, places: at.places },
+    activeRow: at.activeRow,
     read() {
       if (at.private) throw new Error("This Table is `visibility: private`, so a toolkit can't read or change it.");
       return { content: at.content, selection: "" };
@@ -245,10 +274,13 @@ export async function runToolkitAction(
   const warnings: string[] = [];
   // Taken at the click, before anything awaits.
   const { path, source } = invocation;
-  const { ask, running } = row;
+  const { ask, running, selectItem } = row;
   const bound = bindDocument(path, invocation.flow.path, source, shown);
   const document = bound.port;
-  deps.notices.begin(path, "toolkit");
+  if (invocation.activeRow) {
+    if (source.kind !== "table" || source.at.private || !document.activeRow)
+      throw new Error("Focus a Table row first.");
+  } else deps.notices.begin(path, "toolkit");
   const file = await deps.loadFile(invocation.flow.path);
   // Stopped while the file loaded: the shared permissions may belong to whatever
   // started since, so this run must not mount on it.
@@ -260,19 +292,29 @@ export async function runToolkitAction(
   // A Table's column grants name the Table clicked in.
   const prepared = prepareRun(analyzeFlow(file.graph), {
     flowPath: file.path,
-    target: { kind: "button", buttonId: actionId },
+    target: invocation.activeRow ? { kind: "activeRow", nodeId: actionId } : { kind: "button", buttonId: actionId },
     rowsTable: rowsTableOf(document),
   });
   if (!prepared) {
+    if (invocation.activeRow) throw new Error("The row trigger changed. Reopen the Table to refresh its tools.");
     throw new Error("This Flow no longer has that button. Reopen the document to refresh its buttons.");
   }
   const { graph } = prepared;
+  if (invocation.activeRow) checkRowBranch(prepared);
   // A click about to stop asks for nothing, as the Button checks before any grant.
   const stop = clickStop(prepared, actionId, bound);
   if (stop) throw new Error(stop.at ? `${nodeLabel(stop.at)}: ${stop.message}` : stop.message);
   const selection = await runTextModel(prepared, deps.modelLists);
   signal.throwIfAborted();
   const granted = new Set(file.grantedCapabilities);
+  let mayAsk = invocation.activeRow !== "follow";
+  let missingAccess = false;
+  function checkAccess(needs: readonly PromptCapability[]): void {
+    signal.throwIfAborted();
+    if (mayAsk || needs.every((need) => holdsGrant(granted, need.key))) return;
+    missingAccess = true;
+    throw new RowAccessRequired();
+  }
   const subject: PermissionSubject = {
     kind: "flow",
     path: file.path,
@@ -281,6 +323,17 @@ export async function runToolkitAction(
     grantedCapabilities: granted,
   };
   const run = randomId();
+  // A focus change is a refresh. Only a click or a confirmed choice starts
+  // a run in the activity log, even if the tool asks several questions.
+  let logged = false;
+  const logStart = () => {
+    if (logged) return;
+    logged = true;
+    if (invocation.activeRow) deps.notices.begin(path, "toolkit");
+    void logRun({ path: file.path, run, event: "start", started: "toolkit", node: actionId, document: path }).catch(
+      () => undefined,
+    );
+  };
   const calls: (TokenUsage | undefined)[] = [];
   const applets = createAppletCalls(file.path);
   const context = createFlowContext({
@@ -290,17 +343,32 @@ export async function runToolkitAction(
     ensureAgent: deps.ensureAgent,
     run,
     pickedImages: new Map(),
-    ensureCapability: async (capability) => deps.permissions.ensure(promptCapability(capability, file.path), subject),
-    ensureCapabilities: async (needs) =>
-      (
-        await deps.permissions.ensureAll(
-          needs.map((need) => promptCapability(need, file.path)),
-          subject,
-        )
-      ).allowed,
+    ensureCapability: async (capability) => {
+      const prompt = promptCapability(capability, file.path);
+      checkAccess([prompt]);
+      const allowed = await deps.permissions.ensure(prompt, subject);
+      signal.throwIfAborted();
+      return allowed;
+    },
+    ensureCapabilities: async (needs) => {
+      const prompts = needs.map((need) => promptCapability(need, file.path));
+      checkAccess(prompts);
+      return (await deps.permissions.ensureAll(prompts, subject)).allowed;
+    },
     beginLlmActivity: deps.work.callStarted,
     endLlmActivity: deps.work.callEnded,
     signal,
+    selectItem:
+      selectItem &&
+      (async (request) => {
+        const index = await selectItem(request, signal);
+        signal.throwIfAborted();
+        if (index > 0) {
+          mayAsk = true;
+          logStart();
+        }
+        return index;
+      }),
     jobStarting: row.jobStarting,
     document,
     openToSide: invocation.openToSide,
@@ -329,9 +397,7 @@ export async function runToolkitAction(
     },
   });
   deps.permissions.mount(subject);
-  void logRun({ path: file.path, run, event: "start", started: "toolkit", node: actionId, document: path }).catch(
-    () => undefined,
-  );
+  if (!invocation.activeRow) logStart();
   let ended: RunResult | undefined;
   try {
     // Asked for together, before the Button runs: a refusal leaves nothing
@@ -344,19 +410,27 @@ export async function runToolkitAction(
     );
     signal.throwIfAborted();
     const asked = described.map((capability) => promptCapability(capability, file.path));
+    checkAccess(asked);
     if (!(await deps.permissions.ensureAll(asked, subject)).allowed)
       throw new Error("Permission denied, so nothing ran.");
     const result = await runPrepared(prepared, context, running && runningHooks(graph, running));
     ended = result;
+    if (missingAccess) throw new RowAccessRequired();
     const failure = rootFailure(graph, result);
     if (failure) throw failure;
-    return { lines: [...shown, ...resultRows(graph, result)], warnings };
+    const emptyChoice =
+      invocation.activeRow &&
+      graph.nodes.some(
+        (node) =>
+          node.type === "selectItem" && result.outputs.get(node.id)?.item === undefined && result.outputs.has(node.id),
+      );
+    return { lines: [...shown, ...resultRows(graph, result)], warnings, ...(emptyChoice && { emptyChoice: true }) };
   } finally {
     applets.dispose();
     logRunUsage(deps.modelConsole, `${file.name || file.path} on ${path} · Run`, calls);
     const errors = [...(ended?.errors ?? [])].map(([node, message]) => ({ node, message }));
     const outcome = signal.aborted ? "cancelled" : ended && errors.length === 0 ? "finished" : "failed";
-    void logRun({ path: file.path, run, event: "end", outcome, errors }).catch(() => undefined);
+    if (logged) void logRun({ path: file.path, run, event: "end", outcome, errors }).catch(() => undefined);
     deps.permissions.unmount();
   }
 }

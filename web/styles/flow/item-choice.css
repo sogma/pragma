@@ -1,0 +1,89 @@
+.flow-item-choice,
+.item-choice-options,
+.item-choice-copy {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.flow-item-choice {
+  grid-column: 1 / -1;
+  min-width: 0;
+  font-size: var(--control-font-size);
+  line-height: 1.4;
+  overflow-wrap: anywhere;
+  color: var(--text-primary);
+}
+
+.item-choice-prompt {
+  font-size: var(--ui-font-size);
+  white-space: pre-wrap;
+}
+
+.item-choice-options {
+  max-height: 50vh;
+  margin: -3px;
+  padding: 3px;
+  scroll-padding: 3px;
+  overflow: auto;
+}
+
+.dialog-body:has(> .flow-item-choice) {
+  margin: -3px;
+  padding: 3px;
+}
+
+.item-choice-option {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  padding: 8px;
+  cursor: pointer;
+}
+
+.item-choice-option:hover {
+  background: var(--bg-card-hover);
+}
+
+.item-choice-option:has(:checked) {
+  border-color: var(--color-accent);
+  background: var(--color-accent-bg-faint);
+}
+
+.item-choice-option:has(:checked) strong {
+  color: var(--color-accent);
+}
+
+.item-choice-option:has(:focus-visible),
+.item-choice-actions .btn:focus-visible {
+  outline: 2px solid var(--border-focus);
+  outline-offset: 1px;
+}
+
+.item-choice-option input {
+  flex: none;
+  margin: 2px 0 0;
+  accent-color: var(--color-accent);
+  cursor: pointer;
+}
+
+.item-choice-copy {
+  flex: 1;
+  min-width: 0;
+  gap: 3px;
+  white-space: pre-wrap;
+  user-select: text;
+}
+
+.item-choice-option kbd {
+  padding: 0 4px;
+  border: 1px solid var(--border-color);
+  border-radius: var(--control-radius);
+}
+
+.item-choice-actions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 6px;
+}
