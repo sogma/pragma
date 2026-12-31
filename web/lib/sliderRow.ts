@@ -6,7 +6,8 @@ import { showFieldFill } from "./numberBox.ts";
 
 /** The colors a slider's track can run through, each drawn by name in
  * slider-row.css. */
-export type SliderTrack = "hue" | "gray-color" | "black-white";
+export type SliderTrack =
+  "hue" | "gray-color" | "black-white" | "black-red-white" | "black-green-white" | "black-blue-white";
 
 export interface SliderRowOptions {
   /** What the slider sets, as its name reads: "Brightness". */

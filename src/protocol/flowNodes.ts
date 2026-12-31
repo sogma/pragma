@@ -1414,6 +1414,12 @@ const ADJUSTMENTS = {
     "contrast",
   ]),
   curves: adjustmentNode("curves", "Curves", "An image with its tones moved along curves.", ["tone", "contrast"]),
+  channelMixer: adjustmentNode(
+    "channelMixer",
+    "Channel Mixer",
+    "An image with its red, green and blue mixed from one another.",
+    ["color", "swap", "monochrome", "black and white"],
+  ),
   lut,
   vignette: adjustmentNode("vignette", "Vignette", "An image with its edges tinted in a chosen color.", [
     "corners",

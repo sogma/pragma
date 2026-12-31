@@ -65,6 +65,21 @@
   --slider-track: linear-gradient(90deg, black var(--track-start), white var(--track-end));
 }
 
+/* The hue names the channel taken from, and dark to light whether that takes
+   light away or adds it. The channel's complement at one end would promise a
+   tint, which a mix into another channel doesn't give. */
+:is(.slider-row, .slider-row-slider)[data-track="black-red-white"] {
+  --slider-track: linear-gradient(90deg, black var(--track-start), var(--channel-red), white var(--track-end));
+}
+
+:is(.slider-row, .slider-row-slider)[data-track="black-green-white"] {
+  --slider-track: linear-gradient(90deg, black var(--track-start), var(--channel-green), white var(--track-end));
+}
+
+:is(.slider-row, .slider-row-slider)[data-track="black-blue-white"] {
+  --slider-track: linear-gradient(90deg, black var(--track-start), var(--channel-blue), white var(--track-end));
+}
+
 .slider-row.filled[data-track]::after {
   content: "";
   position: absolute;

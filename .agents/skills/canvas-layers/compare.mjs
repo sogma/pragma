@@ -22,6 +22,7 @@ import { BLEND_MODES, newCanvasHtml, STROKE_POSITIONS } from "../../../src/proto
 import { DEFAULT_FILM } from "../../../src/protocol/canvasFilm.ts";
 import { ARROWHEADS, LINE_DIRECTIONS, LINE_STYLES } from "../../../src/protocol/canvasLine.ts";
 import { SHAPES } from "../../../src/protocol/canvasShape.ts";
+import { parseMixer } from "../../../src/protocol/channelMixer.ts";
 import { parseCurves } from "../../../src/protocol/curves.ts";
 import { parseLevels } from "../../../src/protocol/levels.ts";
 import { canvasPicture, findCanvas } from "../../../src/server/canvasPicture.ts";
@@ -53,6 +54,8 @@ const LOOKS = {
   "solid-color": { filter: "solid-color", color: "#3070c0" },
   levels: { filter: "levels", levels: parseLevels("rgb(20 1.4 230 0 255) b(0 1 255 30 220)") },
   curves: { filter: "curves", curves: parseCurves("rgb(0 0, 64 40, 192 215, 255 255) r(0 20, 255 235)") },
+  "channel-mixer": { filter: "channel-mixer", mixer: parseMixer("r(60 -40 90 5) g(20 70 0 -8) b(0 130 -30 0)") },
+  "channel-mixer gray": { filter: "channel-mixer", mixer: parseMixer("gray(120 -60 50 -10)") },
   panchromatic: { filter: "lut", lut: "panchromatic" },
   vignette: { filter: "vignette", vignette: { color: "#000000", amount: 80, size: 60, softness: 40 } },
   film: { filter: "film", film: { ...DEFAULT_FILM, grainOff: true } },

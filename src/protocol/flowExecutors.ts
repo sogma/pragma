@@ -2682,6 +2682,7 @@ export const NODE_EXECUTORS: Record<string, NodeExecutor> = {
   invert: adjustment,
   levels: adjustment,
   curves: adjustment,
+  channelMixer: adjustment,
   lut: adjustment,
   vignette: adjustment,
   film: adjustment,

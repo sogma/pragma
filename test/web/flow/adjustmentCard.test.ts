@@ -254,6 +254,19 @@ describe("an adjustment card's settings", () => {
     expect(vignette.config.adjust).toBe("vignette(#000000 0 75 50)");
   });
 
+  it("mix a channel as a canvas does, and give the picture back as it came once reset", () => {
+    const mixer = node("channelMixer");
+    const { card, shows, results } = chain(mixer);
+    results(PHOTO, PHOTO);
+    drag(card(mixer.id), "Blue", 40);
+    const mixed = adjustMedia(PHOTO, { filter: "channel-mixer", mixer: { r: [100, 0, 40, 0] } });
+    expect([shows(mixer.id), mixer.config.adjust]).toEqual([mixed.id, undefined]);
+    release(card(mixer.id), "Blue");
+    expect(mixer.config.adjust).toBe("channel-mixer(r(100 0 40 0))");
+    card(mixer.id).querySelector<HTMLButtonElement>('button[aria-label="Reset all channels"]')?.click();
+    expect([shows(mixer.id), mixer.config.adjust]).toEqual([PHOTO.id, "channel-mixer(r(100 0 0 0))"]);
+  });
+
   it("aren't offered where this version can't read them, which its foot says in amber", () => {
     const { cards, card } = chain(node("sepia", { adjust: "sepia(teal)" }));
     expect(card("sepia-1").querySelector(".canvas-layer-settings-body")?.children).toHaveLength(0);

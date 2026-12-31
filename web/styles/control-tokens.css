@@ -15,6 +15,11 @@
      slider's on light surfaces; dark leaves it bare. */
   --slider-knob-bg: #fff;
   --slider-knob-border: var(--border-input);
+  /* The channel a mixer's slider takes from. It names light in the picture,
+     so no theme gives it another color. */
+  --channel-red: #ff0000;
+  --channel-green: #31bc51;
+  --channel-blue: #006cff;
 }
 
 /* The dark themes fill a switch with colors nearly as light as a white knob,

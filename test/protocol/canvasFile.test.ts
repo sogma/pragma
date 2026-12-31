@@ -1771,6 +1771,50 @@ describe("an adjustment layer", () => {
     }
   });
 
+  const MIXED: CanvasAdjustmentLayer = {
+    kind: "adjustment",
+    name: "Mix",
+    filter: "channel-mixer",
+    mixer: { r: [80, 20, 0, -10], b: [0, 30, 70, 0] },
+    opacity: 1,
+  };
+
+  it("writes a channel mixer's mixes drawn as one matrix, and reads them back as written", () => {
+    const canvas = made([MIXED, BEACH]);
+    expect(flatTags(canvas.html)).toContain(
+      `<li data-type="channel-mixer" data-name="Mix" data-settings="r(80 20 0 -10) b(0 30 70 0)" style="width: 900px; height: 1200px; backdrop-filter: url('#adjustment-channel-mixer-r-80-20-0-m10-b-0-30-70-0-normal'); z-index: 2"></li>`,
+    );
+    expect(canvas.html).toContain(
+      '<filter id="adjustment-channel-mixer-r-80-20-0-m10-b-0-30-70-0-normal" x="0" y="0" width="1" height="1" color-interpolation-filters="sRGB"><feColorMatrix in="SourceGraphic" type="matrix" values="0.8 0.2 0 0 -0.1 0 1 0 0 0 0 0.3 0.7 0 0 0 0 0 0 1"/><feBlend in2="SourceGraphic" mode="normal"/><feComposite in2="SourceGraphic" operator="in"/></filter>',
+    );
+    expect(canvas.layers[0]).toEqual({ ...MIXED, key: 0 });
+  });
+
+  it("draws a channel mixer that changes nothing only in a blend mode", () => {
+    const still = { ...MIXED, mixer: {} } as CanvasAdjustmentLayer;
+    const { html } = made([still, BEACH]);
+    expect(html).toContain('data-settings="r(100 0 0 0)"');
+    expect(html).not.toContain("backdrop-filter");
+    expect(made([{ ...still, blend: "multiply" }, BEACH]).html).toContain(
+      "backdrop-filter: url('#adjustment-channel-mixer-r-100-0-0-0-multiply')",
+    );
+  });
+
+  it("refuses a channel mixer's mix past its ends, and leaves one nobody edited as it was written", () => {
+    const layer = (settings: string) => `<li data-type="channel-mixer" data-name="A" data-settings="${settings}"></li>`;
+    const far = "r(201 0 0 0)";
+    expect(parseCanvasFile(page(layer(far)))?.problems[0]).toBe(
+      `Layer "A" sets data-settings to "${far}", which this version of Pragma can't draw.`,
+    );
+    const written = layer(" b(0 0 90 0)  r(100 0 0 0) ");
+    const read = parseCanvasFile(page(`${written}<li data-name="L" data-src="a.png"></li>`));
+    if (!read) throw new Error("not a canvas");
+    const [mixer, image] = read.layers;
+    const { width, height } = read;
+    const after = writeCanvas(read, { width, height, layers: [mixer, { ...image, opacity: 0.5 }] }, PATH);
+    expect(after).toContain('data-settings=" b(0 0 90 0)  r(100 0 0 0) "');
+  });
+
   it("draws a blend mode through an SVG filter after the list, written and taken away as the modes change", () => {
     const canvas = made([WARM, BEACH]);
     const blended = { ...canvas.layers[0], blend: "luminosity" } as CanvasLayer;
@@ -2728,6 +2772,21 @@ describe("a layer's own adjustments", () => {
     expect(layers[0]).toEqual({ ...BEACH, adjustments, key: 0 });
   });
 
+  it("writes a channel mixer of a layer's own through an SVG filter that keeps each pixel's alpha", () => {
+    const adjustments: LayerAdjustment[] = [
+      { filter: "channel-mixer", mixer: { r: [0, 0, 100, 0], gray: [40, 40, 20, 5] } },
+    ];
+    const { html, layers } = made([{ ...BEACH, adjustments }]);
+    const id = "channel-mixer-r-0-0-100-0-gray-40-40-20-5";
+    expect(html).toContain(
+      `data-adjust="channel-mixer(r(0 0 100 0) gray(40 40 20 5))" style="left: 0px; top: 0px; filter: url('#${id}'); z-index: 1"`,
+    );
+    expect(html).toContain(
+      `<filter id="${id}" filterUnits="userSpaceOnUse" x="-100000" y="-100000" width="200000" height="200000" color-interpolation-filters="sRGB"><feColorMatrix in="SourceGraphic" type="matrix" values="0.4 0.4 0.2 0 0.05 0.4 0.4 0.2 0 0.05 0.4 0.4 0.2 0 0.05 0 0 0 1 0"/></filter>`,
+    );
+    expect(layers[0]).toEqual({ ...BEACH, adjustments, key: 0 });
+  });
+
   it("keeps a layer's own levels in order and shares only identical unblended filters", () => {
     const levels = { b: { black: 10, gamma: 1.25, white: 245, outBlack: 10, outWhite: 240 } };
     const look = { filter: "levels" as const, levels };
@@ -2756,6 +2815,7 @@ describe("a layer's own adjustments", () => {
       "saturate(120%)",
       "hue-saturation(0 0)",
       "hue-saturation(200 0 0)",
+      "channel-mixer(r(100 0 0))",
       "vignette(-50 75 50)",
       "vignette(50 75 50) hidden",
       "vignette(#000000 50 75)",
@@ -2773,13 +2833,14 @@ describe("a layer's own adjustments", () => {
     ).toBe('Layer "A" uses data-adjust, which this version of Pragma can\'t draw.');
   });
 
-  it("draws nothing in the page for a LUT file, an empty LUT, neutral curves or levels, or one switched off", () => {
+  it("draws nothing in the page for a LUT file, an empty LUT, neutral curves, levels or mixer, or one switched off", () => {
     const drawn = (look: LayerAdjustment) => made([{ ...BEACH, adjustments: [look] }]).html;
     for (const look of [
       { filter: "lut", lut: "looks/teal.cube" },
       { filter: "lut", lut: "" },
       { filter: "curves", curves: {} },
       { filter: "levels", levels: {} },
+      { filter: "channel-mixer", mixer: {} },
       { filter: "sepia", amount: 50, hidden: true },
     ] as LayerAdjustment[]) {
       expect(drawn(look)).toContain('style="left: 0px; top: 0px; z-index: 1"');

@@ -796,6 +796,16 @@ Works as [Adjustments](#adjustments) says.
 
 Works as [Adjustments](#adjustments) says.
 
+### `channelMixer`
+
+**Channel Mixer**: an image with its red, green and blue mixed from one another.
+
+- **Inputs:** `media: image`
+- **Outputs:** `media: image`
+- **Config:** `adjust` (`channel-mixer(r(100 0 0 0))` in a new node)
+
+Works as [Adjustments](#adjustments) says.
+
 ### `lut`
 
 **LUT**: an image through a LUT file, or one of Pragma's own looks.

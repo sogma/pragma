@@ -14,8 +14,8 @@ export interface SegmentedOption<T extends string> {
 
 export interface Segmented<T extends string> {
   readonly element: HTMLElement;
-  /** Marks `value` as the one chosen. */
-  select(value: T): void;
+  /** Marks `value` as the one chosen, or none. */
+  select(value: T | undefined): void;
   /** Glyphs alone, for a narrow place. */
   setCompact(compact: boolean): void;
   /** Says more than the name in `value`'s tooltip. Its accessible name stays. */

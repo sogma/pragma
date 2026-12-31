@@ -34,10 +34,16 @@ function newPoint(points: readonly CurvePoint[]): CurvePoint {
   return [x, sampleCurve(points)[x]];
 }
 
-export function createCurveChannels(label: string, pick: (value: CurveChannel) => void) {
-  const channels = createSegmented<CurveChannel>(
+/** A segment for each of `keys`, in its channel's color and marked while
+ * edited, with a button that resets them all. */
+export function createCurveChannels<Channel extends CurveChannel>(
+  label: string,
+  keys: readonly Channel[],
+  pick: (value: Channel) => void,
+) {
+  const channels = createSegmented<Channel>(
     label,
-    CURVE_CHANNELS.map((value) => ({ value, label: value.toUpperCase(), className: `canvas-curves-${value}` })),
+    keys.map((value) => ({ value, label: value.toUpperCase(), className: `canvas-curves-${value}` })),
     pick,
   );
   const buttons = channels.element.querySelectorAll("button");
@@ -48,12 +54,17 @@ export function createCurveChannels(label: string, pick: (value: CurveChannel) =
   return {
     element,
     resetAll,
-    show(channel: CurveChannel, edited: (key: CurveChannel) => boolean, editable: boolean) {
+    setTooltip: channels.setTooltip,
+    /** Without a `channel`, none is marked as chosen. */
+    show(channel: Channel | undefined, edited: (key: Channel) => boolean, editable: boolean) {
       channels.select(channel);
-      resetAll.disabled = !editable || !CURVE_CHANNELS.some(edited);
-      CURVE_CHANNELS.forEach((key, i) => {
+      resetAll.disabled = !editable || !keys.some(edited);
+      keys.forEach((key, i) => {
         buttons[i].classList.toggle("edited", edited(key));
       });
+    },
+    setDisabled(disabled: boolean) {
+      for (const button of buttons) button.disabled = disabled;
     },
   };
 }
@@ -87,7 +98,7 @@ export function createCurvesEditor(options: {
   const plotted = () => (drag?.removing ? withoutPoint() : points());
 
   const element = el("div", "canvas-curves");
-  const channels = createCurveChannels("Curve channel", (value) => {
+  const channels = createCurveChannels("Curve channel", CURVE_CHANNELS, (value) => {
     if (channel === value) return;
     if (drag || draft) cancel();
     channel = value;

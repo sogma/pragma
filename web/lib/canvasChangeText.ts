@@ -22,6 +22,7 @@ import {
 } from "../../src/protocol/canvasObject.ts";
 import { parsePath } from "../../src/protocol/canvasPath.ts";
 import type { CornerRadii } from "../../src/protocol/canvasShape.ts";
+import { type ChannelMixer, DEFAULT_MIXES, MIXER_OUTPUTS } from "../../src/protocol/channelMixer.ts";
 import { basenameOf } from "../../src/protocol/rootedPath.ts";
 import { REGULAR_WEIGHT } from "../../src/protocol/textWeight.ts";
 import type { MetadataEntry } from "../../src/protocol/types.ts";
@@ -34,6 +35,8 @@ import {
   LINE_STYLE_NAMES,
   type LookKind,
   lookItem,
+  MIXER_OUTPUT_NAMES,
+  MIXER_SOURCES,
   type NumberSetting,
   SETUP_NAMES,
   SHAPE_FIELDS,
@@ -118,14 +121,28 @@ function filmWords(film: LayerFilm): Record<string, string> {
   };
 }
 
+const mixerWords = (mixer: ChannelMixer): Record<string, string> => ({
+  monochrome: mixer.gray ? "On" : "Off",
+  ...Object.fromEntries(
+    MIXER_OUTPUTS.flatMap((output) =>
+      MIXER_SOURCES.map(({ label }, source) => [
+        `${MIXER_OUTPUT_NAMES[output]} ${label === "Constant" ? "" : "from "}${label}`.toLowerCase(),
+        `${(mixer[output] ?? DEFAULT_MIXES[output])[source]}%`,
+      ]),
+    ),
+  ),
+});
+
 // The values of one look, or that it changed where they have no short words.
 function sayLook(was: AdjustmentLook, now: AdjustmentLook, own: boolean): SaidChange[] {
   const { label } = lookItem(now.filter);
-  if (now.filter === "film" && was.filter === "film") {
-    const before = filmWords(was.film);
-    return Object.entries(filmWords(now.film)).flatMap(([key, after]) =>
-      between(own ? `${label} ${key}` : capital(key), before[key], after),
+  const each = (before: Record<string, string>, after: Record<string, string>) =>
+    Object.entries(after).flatMap(([key, value]) =>
+      between(own ? `${label} ${key}` : capital(key), before[key], value),
     );
+  if (now.filter === "film" && was.filter === "film") return each(filmWords(was.film), filmWords(now.film));
+  if (now.filter === "channel-mixer" && was.filter === "channel-mixer") {
+    return each(mixerWords(was.mixer), mixerWords(now.mixer));
   }
   if (now.filter === "brightness-contrast" || now.filter === "hue-saturation" || now.filter === "vignette") {
     const [from, to] = [was, now].map((look) =>

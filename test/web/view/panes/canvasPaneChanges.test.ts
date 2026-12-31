@@ -13,6 +13,7 @@ import {
   writeCanvas,
   newCanvasHtml as writeNewCanvas,
 } from "../../../../src/protocol/canvasFile.ts";
+import type { ChannelMixer } from "../../../../src/protocol/channelMixer.ts";
 import { fetchThreadReviewOriginal } from "../../../../web/core/apiClient.ts";
 import type { ProposalLines, ProposalOutcome } from "../../../../web/editProposal.ts";
 import { BRUSH_DEFAULTS, CLONE_STAMP_DEFAULTS, ERASER_DEFAULTS } from "../../../../web/lib/brushSettings.ts";
@@ -381,6 +382,20 @@ describe("a canvas pending in the sandbox", () => {
     show("changes");
     press("Sky");
     expect(said()).toEqual(["Vignette color", "#000000 → #336699", "Vignette amount", "50% → 10%"]);
+  });
+
+  it("names what each channel of an image's mixer took before and takes now", async () => {
+    const mixed = (mixer: ChannelMixer) =>
+      changed(WAS, (layers) =>
+        layers.map((layer) =>
+          layer.name === "Sky" ? { ...layer, adjustments: [{ filter: "channel-mixer", mixer }] } : layer,
+        ),
+      );
+    spaceCopy.mockResolvedValue({ setId: "set", text: mixed({ r: [80, 20, 0, 0] }), outdated: false });
+    const { show, press, said } = await pending(mixed({ r: [80, 30, 0, 0], b: [0, 0, 100, -5] }));
+    show("changes");
+    press("Sky");
+    expect(said()).toEqual(["Channel mixer red from green", "20% → 30%", "Channel mixer blue constant", "0% → -5%"]);
   });
 
   it("puts it under the layer, or in view where that is off the stage", async () => {

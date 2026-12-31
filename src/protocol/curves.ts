@@ -17,18 +17,20 @@ export function isDefaultCurve(points: readonly CurvePoint[]): boolean {
   return points.length === 2 && points.every(([x, y], i) => x === i * 255 && x === y);
 }
 
-export function parseChannels<T>(
+/** Settings a channel, as in `r(…) b(…)`: one or more, each of `names` at most
+ * once. */
+export function parseChannels<Channel extends string, T>(
   value: string,
+  names: readonly Channel[],
   read: (settings: string) => T | undefined,
-): Partial<Record<CurveChannel, T>> | undefined {
-  const channels: Partial<Record<CurveChannel, T>> = {};
+): Partial<Record<Channel, T>> | undefined {
+  const channels: Partial<Record<Channel, T>> = {};
   let rest = value.trim();
   if (!rest) return undefined;
   while (rest) {
-    const found = /^(rgb|r|g|b)\(([^)]*)\)(?:\s+|$)/.exec(rest);
-    if (!found) return undefined;
-    const channel = found[1] as CurveChannel;
-    if (channels[channel] !== undefined) return undefined;
+    const found = /^([a-z]+)\(([^)]*)\)(?:\s+|$)/.exec(rest);
+    const channel = names.find((name) => name === found?.[1]);
+    if (!found || channel === undefined || channels[channel] !== undefined) return undefined;
     const settings = read(found[2].trim());
     if (settings === undefined) return undefined;
     channels[channel] = settings;
@@ -38,7 +40,7 @@ export function parseChannels<T>(
 }
 
 export function parseCurves(value: string): Curves | undefined {
-  return parseChannels(value, (settings) => {
+  return parseChannels(value, CURVE_CHANNELS, (settings) => {
     const pairs = settings.split(",", MAX_CURVE_POINTS + 1);
     if (pairs.length < 2 || pairs.length > MAX_CURVE_POINTS) return undefined;
     const points: CurvePoint[] = [];

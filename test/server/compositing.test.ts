@@ -7,6 +7,7 @@ import {
   hueSaturationMatrices,
 } from "../../src/protocol/canvasFile.ts";
 import { DEFAULT_FILM } from "../../src/protocol/canvasFilm.ts";
+import type { ChannelMixer } from "../../src/protocol/channelMixer.ts";
 import type { ChannelCurves } from "../../src/protocol/curves.ts";
 import { lookMatrix } from "../../src/protocol/looks.ts";
 import type { Lut } from "../../src/protocol/lutFile.ts";
@@ -228,6 +229,20 @@ describe("an adjustment", () => {
   it("holds hue and saturation to white and black before lightness moves them", async () => {
     expect(await pixel([toned(0, 100, -50), image([255, 120, 40, 255])])).toEqual([128, 49, 0, 255]);
     expect(await pixel([toned(0, 0, 50), image(BASE)])).toEqual([208, 168, 152, 255]);
+  });
+
+  it("mixes each channel from the three it is given, held to white and black, and keeps alpha", async () => {
+    const mixed = (mixer: ChannelMixer, fields: Partial<PixelLayer> = {}) => {
+      const change = { matrices: adjustmentMatrices({ filter: "channel-mixer", mixer }) ?? [] };
+      return pixel([image([200, 100, 40, 255], { ...fields, changes: [change] })]);
+    };
+    // Green reads the red it was given, not the blue that takes red's place.
+    const swapped: ChannelMixer = { r: [0, 0, 100, 0], g: [50, 50, 0, 0], b: [100, 0, 0, 0] };
+    expect(await mixed(swapped)).toEqual([40, 150, 200, 255]);
+    expect(await mixed({ r: [200, 0, 0, 0], g: [-100, 100, 0, 0], b: [0, 0, 100, 20] })).toEqual([255, 0, 91, 255]);
+    expect(await mixed({ ...swapped, gray: [40, 40, 20, 0] })).toEqual([128, 128, 128, 255]);
+    const clear = image([200, 100, 40, 128]).pixels;
+    expect(await mixed({ r: [0, 0, 100, 0] }, { pixels: clear })).toEqual([40, 100, 40, 128]);
   });
 
   it("draws over what lies beneath it as a layer of those pixels would, in its mode at its opacity", async () => {

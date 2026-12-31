@@ -4,6 +4,7 @@
 import type {
   AdjustmentLook,
   CanvasBrightnessContrastLayer,
+  CanvasChannelMixerLayer,
   CanvasCurvesLayer,
   CanvasFilmLayer,
   CanvasFilterLayer,
@@ -19,6 +20,7 @@ import { createCurvesEditor } from "./canvasCurves.ts";
 import { createFilmFields } from "./canvasFilmFields.ts";
 import { adjustmentOf, type LookKind, SLIDERS } from "./canvasLayerFields.ts";
 import { createLevelsEditor } from "./canvasLevels.ts";
+import { createMixerEditor } from "./canvasMixer.ts";
 import { createCanvasSwatch } from "./canvasSwatch.ts";
 import { el } from "./dom.ts";
 import { createNumberBox } from "./numberBox.ts";
@@ -35,6 +37,7 @@ export type LookChange =
   | Pick<CanvasVignetteLayer, "vignette">
   | Pick<CanvasLevelsLayer, "levels">
   | Pick<CanvasCurvesLayer, "curves">
+  | Pick<CanvasChannelMixerLayer, "mixer">
   | Pick<CanvasLutLayer, "lut">;
 
 export interface AdjustmentFieldsOptions {
@@ -124,6 +127,19 @@ export function createAdjustmentFields(
         if (look.filter === "curves") editor.show(look.curves, editable);
       },
       dispose: editor.dispose,
+    };
+  }
+  if (filter === "channel-mixer") {
+    const editor = createMixerEditor({
+      preview: (mixer) => preview({ mixer }),
+      change: (mixer) => change({ mixer }),
+      cancel,
+    });
+    return {
+      element: editor.element,
+      show(look, editable) {
+        if (look.filter === "channel-mixer") editor.show(look.mixer, editable);
+      },
     };
   }
   if (filter === "brightness-contrast" || filter === "hue-saturation" || filter === "vignette") {

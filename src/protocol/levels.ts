@@ -25,7 +25,7 @@ export function isDefaultLevels({ black, gamma, white, outBlack, outWhite }: Lev
 }
 
 export function parseLevels(value: string): Levels | undefined {
-  return parseChannels(value, (settings) => {
+  return parseChannels(value, CURVE_CHANNELS, (settings) => {
     const match = /^(\d+)\s+(\d+(?:\.\d{0,2})?|\.\d{1,2})\s+(\d+)\s+(\d+)\s+(\d+)$/.exec(settings);
     if (!match) return undefined;
     const [black, gamma, white, outBlack, outWhite] = match.slice(1).map(Number);

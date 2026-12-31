@@ -17,6 +17,8 @@ export function newLook(kind: AdjustmentLook["filter"]): AdjustmentLook {
       return { filter: kind, levels: {} };
     case "curves":
       return { filter: kind, curves: {} };
+    case "channel-mixer":
+      return { filter: kind, mixer: {} };
     case "lut":
       return { filter: kind, lut: "" };
     case "vignette":

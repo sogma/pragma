@@ -4,6 +4,7 @@ import type { AdjustmentFilter, AdjustmentLayerLook, AdjustmentLook } from "../.
 import type { ArrowheadName, LineStyle } from "../../src/protocol/canvasLine.ts";
 import type { ObjectSetup } from "../../src/protocol/canvasObject.ts";
 import type { ShapeSetting } from "../../src/protocol/canvasShape.ts";
+import type { MixerOutput } from "../../src/protocol/channelMixer.ts";
 import { VIGNETTE } from "../../src/protocol/newLook.ts";
 import { VIGNETTE_LIMITS } from "../../src/protocol/vignette.ts";
 import type { SliderTrack } from "./sliderRow.ts";
@@ -37,6 +38,7 @@ export const LOOKS = [
   ...ADJUSTMENTS.map(({ filter, label, glyph }) => ({ filter, label, glyph, group: "filters" })),
   { filter: "levels", label: "Levels", glyph: "var(--icon-levels)", group: "looks" },
   { filter: "curves", label: "Curves", glyph: "var(--icon-curves)", group: "looks" },
+  { filter: "channel-mixer", label: "Channel mixer", glyph: "var(--icon-sliders)", group: "looks" },
   { filter: "lut", label: "LUT", glyph: "var(--icon-cube)", group: "looks" },
   { filter: "vignette", label: "Vignette", glyph: "var(--icon-vignette)", group: "looks" },
   { filter: "film", label: "Film", glyph: "var(--icon-film)", group: "looks" },
@@ -99,6 +101,15 @@ export const SLIDERS: Record<"brightness-contrast" | "hue-saturation" | "vignett
     },
   ],
 };
+
+/** A channel mixer's outputs, and what each is mixed from in its mix's order. */
+export const MIXER_OUTPUT_NAMES: Record<MixerOutput, string> = { r: "Red", g: "Green", b: "Blue", gray: "Gray" };
+export const MIXER_SOURCES: readonly { label: string; track: SliderTrack }[] = [
+  { label: "Red", track: "black-red-white" },
+  { label: "Green", track: "black-green-white" },
+  { label: "Blue", track: "black-blue-white" },
+  { label: "Constant", track: "black-white" },
+];
 
 // A shape's own numbers, in the order its panel lists them.
 export type NumberSetting = "cornerRadius" | "sides" | "points" | "innerRadius" | "thickness";

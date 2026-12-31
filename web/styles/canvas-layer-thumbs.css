@@ -73,6 +73,10 @@
   mask-image: var(--icon-curves);
 }
 
+.canvas-layer-adjustment-glyph.channel-mixer {
+  mask-image: var(--icon-sliders);
+}
+
 .canvas-layer-adjustment-glyph.vignette {
   mask-image: var(--icon-vignette);
 }

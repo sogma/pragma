@@ -82,6 +82,7 @@ import {
   shapeFrame,
 } from "./canvasShape.ts";
 import { type ImageScaling, rotationOffset, scaledImage } from "./canvasTransform.ts";
+import { type ChannelMixer, formatMixer, isDefaultMixer, mixerMatrix, parseMixer } from "./channelMixer.ts";
 import {
   type Curves,
   type CurveTables,
@@ -452,6 +453,12 @@ export interface CanvasLevelsLayer extends LayerFields {
   levels: Levels;
 }
 
+export interface CanvasChannelMixerLayer extends LayerFields {
+  kind: "adjustment";
+  filter: "channel-mixer";
+  mixer: ChannelMixer;
+}
+
 export interface CanvasVignetteLayer extends LayerFields {
   kind: "adjustment";
   filter: "vignette";
@@ -471,6 +478,7 @@ export type CanvasAdjustmentLayer =
   | CanvasLutLayer
   | CanvasCurvesLayer
   | CanvasLevelsLayer
+  | CanvasChannelMixerLayer
   | CanvasFilmLayer
   | CanvasVignetteLayer;
 
@@ -480,6 +488,8 @@ type TableLook = Pick<CanvasCurvesLayer, "filter" | "curves"> | Pick<CanvasLevel
 export type FunctionLook =
   | Pick<CanvasFilterLayer, "filter" | "amount">
   | Pick<CanvasBrightnessContrastLayer, "filter" | "brightness" | "contrast">;
+
+type MixerLook = Pick<CanvasChannelMixerLayer, "filter" | "mixer">;
 
 type VignetteLook = Pick<CanvasVignetteLayer, "filter" | "vignette">;
 
@@ -499,6 +509,7 @@ export type AdjustmentLook =
   | Pick<CanvasLutLayer, "filter" | "lut">
   | SolidColorLook
   | Pick<CanvasFilmLayer, "filter" | "film">
+  | MixerLook
   | VignetteLook
   | TableLook;
 
@@ -602,6 +613,7 @@ const SETTINGS_TYPES = [
   "hue-saturation",
   "levels",
   "curves",
+  "channel-mixer",
   "vignette",
   "film",
 ] as const satisfies readonly SettingsLook["filter"][];
@@ -2013,6 +2025,10 @@ function readSettings(filter: SettingsLook["filter"], written: string): Settings
     const levels = parseLevels(written);
     return levels && { filter, levels };
   }
+  if (filter === "channel-mixer") {
+    const mixer = parseMixer(written);
+    return mixer && { filter, mixer };
+  }
   if (filter === "vignette") {
     const vignette = parseVignette(written);
     return vignette && { filter, vignette };
@@ -2030,6 +2046,7 @@ function readSettings(filter: SettingsLook["filter"], written: string): Settings
 function settingsValue(look: SettingsLook): string {
   if (look.filter === "curves") return formatCurves(look.curves);
   if (look.filter === "levels") return formatLevels(look.levels);
+  if (look.filter === "channel-mixer") return formatMixer(look.mixer);
   if (look.filter === "vignette") return formatVignette(look.vignette);
   if (look.filter === "film") return filmValue(look.film);
   if (look.filter === "hue-saturation") return hueSaturationValue(look);
@@ -2867,6 +2884,9 @@ function svgAdjustment(
   if (layer.filter === "film") {
     return drawsFilm(layer.film) ? { id: `adjustment-${filmId(layer.film)}-${blend}` } : undefined;
   }
+  if (layer.filter === "channel-mixer") {
+    return drawsMixer(layer, blend) ? { id: `adjustment-${mixerId(layer)}-${blend}` } : undefined;
+  }
   if (layer.filter === "vignette") {
     return drawsVignette(layer, blend) ? { id: `adjustment-${vignetteId(layer)}-${blend}` } : undefined;
   }
@@ -2878,6 +2898,13 @@ function svgAdjustment(
   }
   return { id: `adjustment-${layer.filter}-${formatNumber(layer.amount).replace(".", "_")}-${blend}` };
 }
+
+// Whether a mixer changes anything. One that leaves every channel as it is
+// can, blended.
+const drawsMixer = ({ mixer }: MixerLook, blend: BlendMode = "normal") => !isDefaultMixer(mixer) || blend !== "normal";
+
+const mixerId = (look: MixerLook) =>
+  `channel-mixer-${formatMixer(look.mixer).replace(/-/g, "m").replace(/\)/g, "").replace(/[( ]/g, "-")}`;
 
 /** Whether a vignette changes anything. One of no amount can, blended. */
 export function drawsVignette({ vignette }: VignetteLook, blend: BlendMode = "normal"): boolean {
@@ -2934,6 +2961,7 @@ function svgLook(look: AdjustmentLook, frame?: VignetteFrame): { id: string; tab
     return { id: box ? `${vignetteId(look)}-${box}` : vignetteId(look) };
   }
   if (look.filter === "lut") return isBuiltInLook(look.lut) ? { id: `look-${look.lut}` } : undefined;
+  if (look.filter === "channel-mixer") return drawsMixer(look) ? { id: mixerId(look) } : undefined;
   if (look.filter === "solid-color") return { id: `solid-color-${look.color.slice(1)}` };
   if (look.filter === "hue-saturation") return { id: `hue-saturation-${hueSaturationKey(look)}` };
   return isFunctionLook(look) ? undefined : svgTables(look);
@@ -2971,6 +2999,7 @@ export function adjustmentChange(look: AdjustmentLook, blend?: BlendMode): Color
     return { curves: channelCurves(look.levels, DEFAULT_LEVELS, levelSamples) };
   }
   if (look.filter === "vignette") return drawsVignette(look, blend) ? { vignette: look.vignette } : undefined;
+  if (look.filter === "channel-mixer" && !drawsMixer(look, blend)) return undefined;
   const matrices = adjustmentMatrices(look);
   return matrices && { matrices };
 }
@@ -2984,6 +3013,7 @@ export function adjustmentMatrices(layer: AdjustmentLook): number[][][] | undefi
     return [lineMatrix(layer.brightness / 100, 0), lineMatrix(contrast, (1 - contrast) / 2)];
   }
   if (layer.filter === "hue-saturation") return hueSaturationMatrices(layer);
+  if (layer.filter === "channel-mixer") return [mixerMatrix(layer.mixer)];
   if (layer.filter === "solid-color") return [rgbOf(layer.color).map((byte) => [0, 0, 0, byte / 255])];
   return layer.filter === "lut" && isBuiltInLook(layer.lut) ? [lookMatrix(layer.lut)] : undefined;
 }

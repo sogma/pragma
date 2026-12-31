@@ -43,6 +43,7 @@ import type {
   AdjustmentLook,
   BlendMode,
   CanvasBrightnessContrastLayer,
+  CanvasChannelMixerLayer,
   CanvasCurvesLayer,
   CanvasFillLayer,
   CanvasFilmLayer,
@@ -502,6 +503,7 @@ type LayerChange = Partial<
   Partial<Pick<CanvasHueSaturationLayer, "hue" | "saturation" | "lightness">> &
   Partial<Pick<CanvasLevelsLayer, "levels">> &
   Partial<Pick<CanvasCurvesLayer, "curves">> &
+  Partial<Pick<CanvasChannelMixerLayer, "mixer">> &
   Partial<Pick<CanvasLutLayer, "lut">> &
   Partial<Pick<CanvasFilmLayer, "film">> &
   Partial<Pick<CanvasVignetteLayer, "vignette">> &
@@ -7349,7 +7351,9 @@ export function createCanvasPane(
       const thumb = el("span", "canvas-layer-thumb adjustment");
       const canvas = miniature();
       const glyph = el("span", "canvas-layer-adjustment-glyph");
-      if (["lut", "levels", "curves", "vignette", "film"].includes(layer.filter)) glyph.classList.add(layer.filter);
+      if (["lut", "levels", "curves", "channel-mixer", "vignette", "film"].includes(layer.filter)) {
+        glyph.classList.add(layer.filter);
+      }
       canvas.append(glyph);
       thumb.append(canvas);
       if (linkedSrc(layer) !== undefined) thumb.append(linkBadge());

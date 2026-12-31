@@ -16,6 +16,7 @@ export const ADJUSTMENT_NODES = {
   invert: "invert",
   levels: "levels",
   curves: "curves",
+  channelMixer: "channel-mixer",
   lut: "lut",
   vignette: "vignette",
   film: "film",

@@ -19,6 +19,7 @@ import {
 } from "../../src/protocol/canvasFile.ts";
 import { DEFAULT_FILM, FILM_EMULSIONS, type LayerFilm } from "../../src/protocol/canvasFilm.ts";
 import { parseGradient } from "../../src/protocol/canvasGradient.ts";
+import type { ChannelMixer } from "../../src/protocol/channelMixer.ts";
 import { parseFlowFile } from "../../src/protocol/flowFile.ts";
 import { canvasPinLayers, loadCanvasConfig } from "../../src/protocol/loadCanvasNode.ts";
 import { imageMediaTypeForPath } from "../../src/protocol/types.ts";
@@ -4399,6 +4400,8 @@ test("draws every adjustment alike in the editor, from disk and as its PNG, as f
     }) as CanvasLayer;
   const look = (lut: string, fields: Partial<CanvasAdjustmentLayer> = {}) =>
     ({ kind: "adjustment", name: lut, filter: "lut", lut, opacity: 1, ...fields }) as CanvasLayer;
+  const mix = (mixer: ChannelMixer, fields: Partial<CanvasAdjustmentLayer> = {}) =>
+    ({ kind: "adjustment", name: "Mixer", filter: "channel-mixer", mixer, opacity: 1, ...fields }) as CanvasLayer;
   // Each cell an isolated group, so what it holds changes its warm square alone.
   const cell = (index: number, ...above: CanvasLayer[]): CanvasLayer => ({
     kind: "group",
@@ -4468,6 +4471,8 @@ test("draws every adjustment alike in the editor, from disk and as its PNG, as f
     } satisfies CanvasAdjustmentLayer,
     pair(150, 50),
     tone(0, 100, -50),
+    mix({ r: [0, 100, 0, 0], g: [0, 0, 100, 20], b: [100, 0, 0, 0] }),
+    mix({ gray: [21, 72, 7, 0] }, { blend: "multiply", opacity: 0.5 }),
     oval,
     { ...oval, vignette: { ...oval.vignette, color: "#287acd" }, blend: "multiply" as const, opacity: 0.5 },
     { ...oval, vignette: { ...oval.vignette, size: 80, softness: 60, roundness: -60 } },
@@ -4486,6 +4491,8 @@ test("draws every adjustment alike in the editor, from disk and as its PNG, as f
     "blue and RGB levels",
     "brightness past white, then contrast",
     "saturation past white, then lightness",
+    "channels traded",
+    "monochrome in multiply at half opacity",
     "vignette of the canvas",
     "vignette in multiply at half opacity",
     "vignette squared off",
@@ -4511,10 +4518,12 @@ test("draws every adjustment alike in the editor, from disk and as its PNG, as f
   expect(png[17]).toEqual([191, 140, 102]);
   // Held at white before lightness reads it: 144 otherwise.
   expect(png[18]).toEqual([128, 42, 0]);
+  expect(png[19]).toEqual([102, 102, 204]);
+  expect(png[20].slice(0, 2)).toEqual([150, 75]);
   // Measured from the middle of the canvas, not of its group.
-  expect(png[19]).toEqual([64, 32, 16]);
-  // An oval's would be 155, 78, 39.
-  expect(png[21]).toEqual([99, 50, 25]);
+  expect(png[21]).toEqual([56, 28, 14]);
+  // An oval's would be 154, 77, 39.
+  expect(png[23]).toEqual([98, 49, 24]);
   await page.goto("/");
   await noteTabs(page);
   // The editor may draw an adjustment a screen pixel off, a quarter of this

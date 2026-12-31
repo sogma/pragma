@@ -1,4 +1,4 @@
-import type { CurveChannel } from "../../src/protocol/curves.ts";
+import { CURVE_CHANNELS, type CurveChannel } from "../../src/protocol/curves.ts";
 import {
   DEFAULT_LEVELS,
   isDefaultLevels,
@@ -55,7 +55,7 @@ export function createLevelsEditor(options: {
     },
     true,
   );
-  const channels = createCurveChannels("Levels channel", (value) => {
+  const channels = createCurveChannels("Levels channel", CURVE_CHANNELS, (value) => {
     if (channel === value) return;
     discard();
     channel = value;

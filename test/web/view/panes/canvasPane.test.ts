@@ -3791,6 +3791,7 @@ describe("adjustment layers", () => {
       "Invert",
       "Levels",
       "Curves",
+      "Channel mixer",
       "LUT",
       "Vignette",
       "Film",
@@ -4074,6 +4075,44 @@ describe("adjustment layers", () => {
     hue.dispatchEvent(new MouseEvent("dblclick", { bubbles: true }));
     expect(saved()).toContain('data-settings="0 100 -10"');
     expect(rows()[1]).toEqual(["Hue/Saturation", ""]);
+  });
+
+  it("mixes a channel on sliders, drawn through its SVG filter and undone in one step", async () => {
+    const { open, pane, deps, rows, saved, stage } = setup(
+      newCanvasHtml({ width: 4, height: 4, layers: [TOP, UNDER] }, PATH),
+      BOTH,
+    );
+    await open();
+    pressRow(pane, 1);
+    addAdjustment(pane, deps, "Channel mixer").run();
+    const neutral = saved();
+    expect(neutral).toContain('data-name="Channel mixer" data-settings="r(100 0 0 0)"');
+    expect(rows()[1]).toEqual(["Channel mixer", ""]);
+    expect(pane.layers.element.querySelector(".canvas-layer-adjustment-glyph.channel-mixer")).not.toBeNull();
+    expect(stage()[1].getAttribute("style")).not.toContain("backdrop-filter");
+
+    const green = control(pane, "Green").parentElement?.querySelector<HTMLInputElement>("input[type=range]");
+    if (!green) throw new Error("no Green slider");
+    const press = (on: HTMLElement) =>
+      on.dispatchEvent(new PointerEvent("pointerdown", { pointerId: 1, bubbles: true }));
+    press(green);
+    green.value = "-30";
+    green.dispatchEvent(new Event("input"));
+    const id = "adjustment-channel-mixer-r-100-m30-0-0-normal";
+    expect(stage()[1].getAttribute("style")).toContain(`backdrop-filter: url('#${id}')`);
+    expect(pane.element.querySelector(`.canvas-filters svg filter#${id}`)).not.toBeNull();
+    expect(saved()).toBe(neutral);
+    green.dispatchEvent(new Event("change"));
+    expect(saved()).toContain('data-settings="r(100 -30 0 0)"');
+    const monochrome = control<HTMLButtonElement>(pane, "Monochrome");
+    press(monochrome);
+    monochrome.click();
+    expect(saved()).toContain('data-settings="r(100 -30 0 0) gray(21 72 7 0)"');
+    pane.keyEdit("undo");
+    expect(control<HTMLButtonElement>(pane, "Monochrome").getAttribute("aria-checked")).toBe("false");
+    pane.keyEdit("undo");
+    expect(saved()).toBe(neutral);
+    expect(control<HTMLInputElement>(pane, "Green").value).toBe("0%");
   });
 
   it("gives a standalone Film adjustment the layer's own blend and opacity", async () => {
@@ -7388,6 +7427,7 @@ describe("a layer's own adjustments", () => {
       ["Invert", "filters", false],
       ["Levels", "looks", false],
       ["Curves", "looks", false],
+      ["Channel mixer", "looks", false],
       ["LUT", "looks", false],
       ["Vignette", "looks", false],
       ["Film", "looks", false],
