@@ -54,6 +54,9 @@
         if (font.trim() && font !== "sans-serif") document.documentElement.style.setProperty("--font-interface", family);
       }
     </script>
+    <!-- The space's name is drawn in this font (frame.css). Fetched with the
+         page, or the name shows in the interface's font first and then jumps. -->
+    <link rel="preload" href="/fonts/archivo/Archivo-Medium.woff2" as="font" type="font/woff2" crossorigin />
     <link rel="stylesheet" href="/style.css" />
   </head>
   <body>

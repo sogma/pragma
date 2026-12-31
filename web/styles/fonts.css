@@ -9,6 +9,17 @@
   font-display: swap;
 }
 
+/* The space's name in the header. Named apart from its family, or it would
+   stand in, at this one weight, for an installed Archivo that a canvas or a
+   font setting names. */
+@font-face {
+  font-family: "pragma-archivo";
+  src: url("/fonts/archivo/Archivo-Medium.woff2") format("woff2");
+  font-weight: 500;
+  font-style: normal;
+  font-display: swap;
+}
+
 /* Courier Prime keeps Courier's metrics, so a screenplay breaks lines and
    pages where the industry-standard Courier does; Courier New ships only
    with Windows and macOS. All four faces ship because Fountain marks bold

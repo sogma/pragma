@@ -15,9 +15,9 @@ Pragma, in the file LICENSE. If not, see <https://www.gnu.org/licenses/>.
 
 Files under other licenses
 
-The fonts in web/public/fonts/ are not covered by the notice above. Courier
-Prime, Courier Prime Sans and DINish are each licensed under the SIL Open
-Font License, Version 1.1, in the OFL.txt beside them, which also names
+The fonts in web/public/fonts/ are not covered by the notice above. Archivo,
+Courier Prime, Courier Prime Sans and DINish are each licensed under the SIL
+Open Font License, Version 1.1, in the OFL.txt beside them, which also names
 their authors.
 
 The protocol (docs/protocol.md, the Flow reference docs/flow.md

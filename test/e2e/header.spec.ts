@@ -64,3 +64,19 @@ test("closing the sidebar takes the space's name along, and the first tab keeps 
   await expect(space).toBeHidden();
   await expectLineFrom(rail);
 });
+
+test("draws the space's name in its own font, until an interface font is picked", async ({ page }) => {
+  // The name is all that uses the font, so it loads only when the name is drawn in it.
+  const font = () =>
+    page.evaluate(() => [...document.fonts].find((face) => face.family.includes("pragma-archivo"))?.status);
+  const name = page.locator("#header-space-name-label");
+  await page.goto("/");
+  await expect(name).toHaveText(/\S/);
+  await expect.poll(font).toBe("loaded");
+
+  await page.evaluate(() => localStorage.setItem("pragma:interface-font", "monospace"));
+  await page.reload();
+  await expect(name).toHaveText(/\S/);
+  await page.evaluate(() => document.fonts.ready);
+  expect(await font()).toBe("unloaded");
+});

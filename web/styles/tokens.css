@@ -2,8 +2,8 @@
 :root,
 [data-color-theme] {
   /* The OS-native font stack, led by Windows's Segoe UI re-split to centre
-     its capitals (fonts.css). The bundled faces are for readouts laid over
-     media and for screenplays, not for the interface. */
+     its capitals (fonts.css). The bundled faces are for screenplays, the
+     space's name and readouts laid over media, not for the interface. */
   --font-system:
     "Segoe UI Centred", system-ui, "Segoe UI", "Apple Color Emoji", "Segoe UI Emoji", "Segoe UI Symbol", sans-serif;
   /* The interface's font. Settings → Appearance → Interface font writes its
