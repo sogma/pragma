@@ -169,8 +169,10 @@
   color: color-mix(in srgb, var(--text-muted) 50%, transparent);
 }
 
-/* .icon-choice is one of a set, such as a canvas's tools. Not picked is not
-   off, so it keeps the plain buttons' gray and only shares the fill.
+/* .icon-choice keeps the plain buttons' gray until pressed and only shares
+   the fill. It is for one of a set, such as a canvas's tools, where not
+   picked is not off, and for a toolbar column's toggles, such as Bold:
+   nearly a whole column in the quieter ink above reads as disabled.
 
    Named with :hover too, so the fill shows under the pointer right after a
    click: .icon-button's hover rule above outweighs the bare selector. */

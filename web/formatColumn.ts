@@ -133,7 +133,7 @@ export function createFormatColumn(deps: FormatColumnDeps): FormatColumn {
   function actionEntry(action: FormatAction): Entry {
     const button = columnButton("format-column-button", action.label, action.glyph);
     if (action.isOn) {
-      button.classList.add("icon-toggle");
+      button.classList.add("icon-choice");
       button.setAttribute("aria-pressed", "false");
     }
     button.addEventListener("click", () => apply(action));
@@ -183,7 +183,7 @@ export function createFormatColumn(deps: FormatColumnDeps): FormatColumn {
     );
   }
 
-  const sourceButton = columnButton("format-column-button icon-toggle", "Source mode", "source-mode");
+  const sourceButton = columnButton("format-column-button icon-choice", "Source mode", "source-mode");
   sourceButton.setAttribute("aria-pressed", "false");
   sourceButton.addEventListener("click", () => editor?.sourceMode.toggle());
   const source: Entry = {

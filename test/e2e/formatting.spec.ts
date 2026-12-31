@@ -162,6 +162,13 @@ test("turns the Format column on from ⋮ and writes a mark and a kind of line f
   await page.locator(".editor-cm .cm-line", { hasText: "One word" }).click();
   await page.keyboard.press("End");
   await page.keyboard.press("Control+Shift+ArrowLeft");
+  // The pointer is over the text: a toggle that is off is as gray as ⋮.
+  const gray = await page
+    .locator('.editor-toolbar-box button[aria-label="More options"]')
+    .evaluate((button) => getComputedStyle(button).color);
+  for (const off of ["Bold", "Source mode"]) {
+    await expect(column.locator(`button[aria-label="${off}"]`)).toHaveCSS("color", gray);
+  }
   await column.locator('button[aria-label="Bold"]').click();
   await expect.poll(content).toContain("One word **here**");
 
