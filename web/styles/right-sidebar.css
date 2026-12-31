@@ -38,13 +38,16 @@
 /* The inspector over the chat; its tabs are in the app header. Its height is
    the split drag's output, written to --inspector-height on the element; it
    may still shrink in a short window, so the chat's own floor holds, and it
-   gives way long before a folded thread's composer does. Folded, it is gone
-   and the chat has the column.
+   gives way long before a folded thread's composer does.
+
+   Slide the fraction shown so a split drag still tracks the pointer. At
+   zero the box stays in the layout, or reopening the whole column would
+   replay the slide from zero.
 
    It clips, or a panel's fade at the foot would fill its rounded corners. */
 #right-sidebar-inspector {
-  flex: 0 1000 var(--inspector-height, 45%);
-  min-height: var(--inspector-min-height);
+  flex: 0 1000 calc(var(--inspector-height, 45%) * var(--panel-reveal));
+  min-height: calc(var(--inspector-min-height) * var(--panel-reveal));
   display: flex;
   flex-direction: column;
   border-bottom: 1px solid var(--border-color);
@@ -53,7 +56,12 @@
 }
 
 #right-sidebar-inspector.collapsed {
-  display: none;
+  --panel-reveal: 0;
+  border-bottom-width: 0;
+}
+
+.collapsed + .resize-gap {
+  height: 0;
 }
 
 /* Alone in the column, the chat meets the app header edge to edge. */

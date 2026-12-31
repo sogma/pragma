@@ -112,7 +112,10 @@ html:is(.resizing-ew, .resizing-ns) iframe {
    loses the grip. */
 .resize-gap {
   flex: none;
-  padding-block: 4px;
+  display: grid;
+  place-items: center;
+  height: 12px;
+  overflow: clip;
   cursor: ns-resize;
 }
 
@@ -121,7 +124,6 @@ html:is(.resizing-ew, .resizing-ns) iframe {
   display: block;
   width: 36px;
   height: 4px;
-  margin-inline: auto;
   border-radius: var(--pill-radius);
   background: var(--text-muted);
   transition: width 150ms ease;

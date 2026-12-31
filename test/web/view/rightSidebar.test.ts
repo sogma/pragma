@@ -408,8 +408,8 @@ describe("the inspector's Info tab", () => {
 });
 
 describe("the inspector's tabs", () => {
-  it("switches views, and folds on a second click of the selected one", () => {
-    const { view, collapsed } = setup();
+  it("expands the inspector, expands chat and restores the split on clicks of the selected tab", () => {
+    const { view, collapsed, threadCollapsed } = setup();
     const info = el("#inspector-tab-info");
     const tools = el("#inspector-tab-tools");
     expect(info.getAttribute("aria-selected")).toBe("true");
@@ -419,18 +419,30 @@ describe("the inspector's tabs", () => {
     expect(el("#inspector-tools").hidden).toBe(false);
     expect(el("#inspector-info").hidden).toBe(true);
     expect(view.get()).toBe("tools");
+    expect(threadCollapsed.get()).toBe(false);
 
     tools.click();
+    expect(threadCollapsed.get()).toBe(true);
+    expect(collapsed.get()).toBe(false);
+    expect(tools.getAttribute("aria-selected")).toBe("true");
+    expect(el("#inspector-tools").hidden).toBe(false);
+
+    tools.click();
+    expect(threadCollapsed.get()).toBe(false);
     expect(collapsed.get()).toBe(true);
     expect(el("#right-sidebar-inspector").classList.contains("collapsed")).toBe(true);
+    expect(el("#right-sidebar-inspector").hasAttribute("inert")).toBe(true);
     expect(el("#inspector-tools").hidden).toBe(true);
-    expect(el("#right-sidebar-split-handle").hidden).toBe(true);
+    expect(el("#right-sidebar-split-handle").hasAttribute("inert")).toBe(true);
     expect(tools.getAttribute("aria-selected")).toBe("false");
 
-    info.click();
+    tools.click();
     expect(collapsed.get()).toBe(false);
-    expect(el("#inspector-info").hidden).toBe(false);
-    expect(el("#right-sidebar-split-handle").hidden).toBe(false);
+    expect(threadCollapsed.get()).toBe(false);
+    expect(tools.getAttribute("aria-selected")).toBe("true");
+    expect(el("#inspector-tools").hidden).toBe(false);
+    expect(el("#right-sidebar-inspector").hasAttribute("inert")).toBe(false);
+    expect(el("#right-sidebar-split-handle").hasAttribute("inert")).toBe(false);
   });
 
   it("places the bar on the remembered tab without sliding, and slides it from the first pick on", () => {
@@ -457,13 +469,21 @@ describe("the inspector's tabs", () => {
     expect(bar.classList.contains("animated")).toBe(true);
   });
 
-  it("hides the bar while folded, and shows it on the tab that unfolds", () => {
-    setup();
+  it("switches tabs in an expanded inspector and restores the split on any tab from chat", () => {
+    const { threadCollapsed } = setup();
     const bar = el("#inspector-tabs > .rail-indicator");
     el("#inspector-tab-info").click();
+    el("#inspector-tab-links").click();
+    expect(threadCollapsed.get()).toBe(true);
+    expect(el("#inspector-links").hidden).toBe(false);
+    expect(bar.hidden).toBe(false);
+
+    el("#inspector-tab-links").click();
     expect(bar.hidden).toBe(true);
 
     el("#inspector-tab-tools").click();
+    expect(threadCollapsed.get()).toBe(false);
+    expect(el("#inspector-tools").hidden).toBe(false);
     expect(bar.hidden).toBe(false);
     expect(bar.style.transform).toBe("translateX(0%)");
   });
@@ -540,19 +560,22 @@ describe("the inspector's tabs", () => {
     });
     expect(el("#right-sidebar-inspector").classList.contains("collapsed")).toBe(true);
     expect(el("#inspector-tools").hidden).toBe(true);
+    expect(el("#right-sidebar").classList.contains("thread-slides")).toBe(false);
     el("#inspector-tab-tools").click();
     expect(el("#inspector-tools").hidden).toBe(false);
+    expect(el("#right-sidebar").classList.contains("thread-slides")).toBe(true);
   });
 
   it("a reveal unfolds onto the asked-for view and shows the whole column", () => {
     const hidden = fakeSetting(true);
+    const threadCollapsed = new Emitter(false);
     const inspector = wireRightSidebar(
       {
         rightSidebarHidden: hidden,
         rightSidebarWidth: fakeSetting<number | undefined>(undefined),
         inspectorView: fakeSetting("info"),
         inspectorCollapsed: fakeSetting(true),
-        threadCollapsed: fakeSetting(false),
+        threadCollapsed,
         inspectorTabOrder: fakeSetting<readonly string[]>([]),
         inspectorHeight: fakeSetting<number | undefined>(undefined),
       },
@@ -568,6 +591,9 @@ describe("the inspector's tabs", () => {
     expect(hidden.get()).toBe(false);
     expect(el("#inspector-tools").hidden).toBe(false);
     expect(el("#right-sidebar-inspector").classList.contains("collapsed")).toBe(false);
+
+    inspector.show("tools");
+    expect(threadCollapsed.get()).toBe(false);
   });
 });
 
@@ -592,7 +618,7 @@ describe("the inspector over a folded thread", () => {
   });
 
   it("opens when the thread folds, and opens the thread when it folds, on the tab it was on", () => {
-    const { collapsed, threadCollapsed } = setup();
+    const { collapsed, threadCollapsed } = setup(undefined, undefined, undefined, "links");
     el("#inspector-tab-links").click();
     el("#inspector-tab-links").click();
     expect(collapsed.get()).toBe(true);
@@ -608,26 +634,12 @@ describe("the inspector over a folded thread", () => {
     expect(inspector().contains("collapsed")).toBe(true);
   });
 
-  it("slides as the thread folds and opens, not at startup nor for its own fold", () => {
+  it("enables sliding on a thread change after restoring the saved fold", () => {
     const slides = () => el("#right-sidebar").classList.contains("thread-slides");
-    const endSlide = () => {
-      const end = Object.assign(new Event("transitionend", { bubbles: true }), { propertyName: "flex-grow" });
-      el("#right-sidebar-chat").dispatchEvent(end);
-    };
     const { threadCollapsed } = setup(undefined, undefined, undefined, undefined, undefined, true);
     expect(slides()).toBe(false);
     threadCollapsed.set(false);
     expect(slides()).toBe(true);
-    endSlide();
-    expect(slides()).toBe(false);
-
-    el("#inspector-tab-info").click();
-    threadCollapsed.set(true);
-    expect(slides()).toBe(true);
-    endSlide();
-    el("#inspector-tab-info").click();
-    expect(threadCollapsed.get()).toBe(false);
-    expect(slides()).toBe(false);
   });
 
   it("starts open over a thread saved folded, even with its own fold saved too", () => {
@@ -874,6 +886,7 @@ describe("the inspector's Controls tab", () => {
   it("is selected under a fold without unfolding it or showing the column", () => {
     const { inspector, collapsed, showRightSidebar } = setup();
     el("#inspector-tab-info").click();
+    el("#inspector-tab-info").click();
     expect(collapsed.get()).toBe(true);
 
     inspector.setTab(canvas());
@@ -1040,7 +1053,7 @@ describe("the right sidebar's sizes", () => {
         rightSidebarWidth: sizes.width,
         inspectorView: fakeSetting("info"),
         inspectorCollapsed: fakeSetting(false),
-        threadCollapsed: fakeSetting(false),
+        threadCollapsed: new Emitter(false),
         inspectorTabOrder: fakeSetting<readonly string[]>([]),
         inspectorHeight: sizes.inspectorHeight,
       },
@@ -1061,11 +1074,18 @@ describe("the right sidebar's sizes", () => {
     expect(inspectorHeight()).toBe("");
   });
 
-  it("restores the saved width and split", () => {
-    wire(360, 220);
+  it("restores the saved width and keeps the split through a full tab cycle", () => {
+    const { inspectorHeight: height } = wire(360, 220);
 
     expect(rightSidebarWidth()).toBe("360px");
     expect(inspectorHeight()).toBe("220px");
+
+    const info = el("#inspector-tab-info");
+    info.click();
+    info.click();
+    info.click();
+    expect(inspectorHeight()).toBe("220px");
+    expect(height.get()).toBe(220);
   });
 
   it("gives way to the editor when the width was saved in a wider window", () => {
@@ -1203,6 +1223,25 @@ function contributedTab(id = "graph") {
 }
 
 describe("a contributed inspector tab", () => {
+  it("stays visible on expansion and gets one hide and show as the cycle finishes", () => {
+    const contributed = createInspectorTabs();
+    const tab = contributedTab();
+    contributed.register(tab);
+    const { threadCollapsed } = setup(undefined, undefined, contributed, "graph");
+    const graph = el("#inspector-tab-graph");
+
+    graph.click();
+    expect(threadCollapsed.get()).toBe(true);
+    expect(tab.onHide).not.toHaveBeenCalled();
+    graph.click();
+    expect(threadCollapsed.get()).toBe(false);
+    expect(tab.panel.hidden).toBe(true);
+    expect(tab.onHide).toHaveBeenCalledOnce();
+    graph.click();
+    expect(tab.panel.hidden).toBe(false);
+    expect(tab.onShow).toHaveBeenCalledTimes(2);
+  });
+
   it("draws before Info, and its panel shows only while it is picked", () => {
     const contributed = createInspectorTabs();
     const tab = contributedTab();
@@ -1244,6 +1283,18 @@ describe("a contributed inspector tab", () => {
     expect(tab.panel.hidden).toBe(false);
     expect(tab.onShow).toHaveBeenCalledTimes(1);
     expect(el("#inspector-info").hidden).toBe(true);
+  });
+
+  it("leaves Info selected if the user expanded it before the remembered tab registered", () => {
+    const contributed = createInspectorTabs();
+    const { view } = setup(undefined, undefined, contributed, "graph");
+    el("#inspector-tab-info").click();
+
+    const tab = contributedTab();
+    contributed.register(tab);
+    expect(view.get()).toBe("info");
+    expect(el("#inspector-info").hidden).toBe(false);
+    expect(tab.onShow).not.toHaveBeenCalled();
   });
 
   it("leaves the strip when its registration is disposed, handing the selection to Info", () => {

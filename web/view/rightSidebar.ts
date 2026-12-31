@@ -154,8 +154,8 @@ export function createInspector(deps: InspectorDeps): Inspector {
     bar.style.transform = `translateX(${visible.indexOf(view) * 100}%)`;
     container.classList.toggle("collapsed", collapsed);
     container.classList.toggle("fills", deps.threadCollapsed.get());
-    resizeHandle.hidden = collapsed;
-    resizeHandle.toggleAttribute("inert", deps.threadCollapsed.get());
+    container.toggleAttribute("inert", collapsed);
+    resizeHandle.toggleAttribute("inert", collapsed || deps.threadCollapsed.get());
   }
 
   // For a change that moves the selected tab itself: sliding after it, the
@@ -164,22 +164,26 @@ export function createInspector(deps: InspectorDeps): Inspector {
     for (const slide of bar.getAnimations?.() ?? []) slide.finish();
   }
 
-  function select(next: string, fold: boolean): void {
+  function select(next: string, source: "click" | "reveal"): void {
+    // Only the visible selection cycles. With chat expanded, any tab
+    // restores the split, including the one that was just folded.
+    const cycle = source === "click" && next === view && !collapsed;
     view = next;
     if (next !== PINNED) {
       picked = next;
       deps.view.set(next);
     }
-    collapsed = fold;
+    collapsed = cycle && deps.threadCollapsed.get();
     awaited = undefined;
     deps.collapsed.set(collapsed);
-    if (collapsed && deps.threadCollapsed.get()) deps.threadCollapsed.set(false);
     bar.classList.add("animated");
-    apply();
+    column.classList.add("thread-slides");
+    if (cycle) deps.threadCollapsed.set(!collapsed);
+    else apply();
   }
 
   for (const each of VIEWS) {
-    tabs[each].addEventListener("click", () => select(each, each === view && !collapsed));
+    tabs[each].addEventListener("click", () => select(each, "click"));
   }
 
   // ---- The tabs' order ----
@@ -268,7 +272,7 @@ export function createInspector(deps: InspectorDeps): Inspector {
     button.setAttribute("role", "tab");
     button.setAttribute("aria-controls", `inspector-${tab.id}`);
     button.innerHTML = tab.icon;
-    button.addEventListener("click", () => select(tab.id, tab.id === view && !collapsed));
+    button.addEventListener("click", () => select(tab.id, "click"));
     tab.panel.id = `inspector-${tab.id}`;
     tab.panel.classList.add("inspector-panel");
     tab.panel.setAttribute("role", "tabpanel");
@@ -580,13 +584,11 @@ export function createInspector(deps: InspectorDeps): Inspector {
   // Folding the thread or the inspector opens the other, so the column never
   // stands empty. Two windows can each save one fold: the thread's wins.
   //
-  // The fold slides (web/styles/thread-fold.css), but not as it is restored,
-  // nor where the inspector's own fold opens the thread, which is at once.
-  // The class comes off as the slide ends: left on, the inspector would grow
-  // from nothing each time the whole column shows again.
+  // Either the chat header or a tab can start the first slide. Restoring
+  // the saved fold at startup must leave both panels in place.
   let restored = false;
   deps.threadCollapsed.subscribe((folded) => {
-    column.classList.toggle("thread-slides", restored && (folded || !collapsed));
+    if (restored) column.classList.add("thread-slides");
     if (folded && collapsed) {
       collapsed = false;
       deps.collapsed.set(false);
@@ -594,9 +596,6 @@ export function createInspector(deps: InspectorDeps): Inspector {
     apply();
   });
   restored = true;
-  column.addEventListener("transitionend", (event) => {
-    if (event.propertyName === "flex-grow") column.classList.remove("thread-slides");
-  });
 
   // Last, so the tabs registered before the inspector mount into a strip
   // whose own state is already set up.
@@ -632,7 +631,7 @@ export function createInspector(deps: InspectorDeps): Inspector {
     noteSpaceChanged: countContents,
     show(next) {
       deps.showRightSidebar();
-      select(next, false);
+      select(next, "reveal");
     },
   };
 }

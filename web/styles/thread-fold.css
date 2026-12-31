@@ -43,14 +43,29 @@
   cursor: pointer;
 }
 
-/* The fold slides on the side panels' timing: the thread and the inspector
-   trade room, their flex-grow adding up to 1 all the way. The column wears
-   .thread-slides for the slide alone (rightSidebar.ts).
+/* The thread and inspector trade room with their flex-grow adding up to 1.
+   The inspector's share of the split and the gap also shrink to zero
+   when the thread takes the whole column. */
+.thread-slides > #right-sidebar-inspector {
+  transition:
+    flex-grow var(--panel-slide-duration) var(--panel-slide-easing),
+    --panel-reveal var(--panel-slide-duration) var(--panel-slide-easing);
+}
 
-   What sizes the folded panel by its content holds until an opening slide
+.thread-slides > .resize-gap {
+  transition: height var(--panel-slide-duration) var(--panel-slide-easing);
+}
+
+/* Keep the outgoing panel painted under the closing edge. Switching tabs
+   in the open inspector must still remove the old panel immediately. */
+.thread-slides > .collapsed > .inspector-panel {
+  transition: display var(--panel-slide-duration) allow-discrete;
+}
+
+/* What sizes the folded panel by its content holds until an opening slide
    ends: let go at the start, the panel would drop to its floor and grow from
    there. It waits on a step, not a delay, which reduced motion wouldn't cut. */
-.thread-slides > :is(#right-sidebar-chat, #right-sidebar-inspector) {
+.thread-slides > #right-sidebar-chat {
   transition:
     flex-grow var(--panel-slide-duration) var(--panel-slide-easing),
     min-height var(--panel-slide-duration) var(--panel-slide-easing);
@@ -73,21 +88,6 @@
 
 .thread-slides .thread-folded :is(#chat-messages, #chat-messages-end) {
   transition: display var(--panel-slide-duration) allow-discrete;
-}
-
-/* An inspector the fold brings back grows from nothing. */
-.thread-slides > #right-sidebar-inspector.fills {
-  transition:
-    flex var(--panel-slide-duration) var(--panel-slide-easing),
-    min-height var(--panel-slide-duration) var(--panel-slide-easing);
-}
-
-@starting-style {
-  .thread-slides > #right-sidebar-inspector.fills {
-    flex-grow: 0;
-    flex-basis: 0;
-    min-height: 0;
-  }
 }
 
 /* The header's marks for what the folded transcript would show. */
