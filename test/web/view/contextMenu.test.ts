@@ -1369,7 +1369,7 @@ describe("contextMenu", () => {
 
   // A select's keys, for a picker's list with no search box to take them.
   describe("a picker's menu", () => {
-    function openPicker(labels = ["Light", "Dark", "System"]) {
+    function openPicker(labels = ["Light", "Dark", "System"], hugsRows = false) {
       const { contextMenu, ran, keybindings } = setup();
       const anchor = document.createElement("button");
       document.body.append(anchor);
@@ -1381,7 +1381,7 @@ describe("contextMenu", () => {
         run: () => void picked.push(label),
         checked: () => checked,
       });
-      contextMenu.open({ items: labels.map((label) => row(label, label === "Dark")), anchor, picker: true });
+      contextMenu.open({ items: labels.map((label) => row(label, label === "Dark")), anchor, picker: true, hugsRows });
       const element = menu() as HTMLElement;
       const rows = () => [...element.querySelectorAll<HTMLElement>("button")];
       const highlighted = () => element.querySelector(".highlighted")?.textContent;
@@ -1400,9 +1400,11 @@ describe("contextMenu", () => {
       expect(element.getAttribute("aria-activedescendant")).toBe(rows()[1].id);
     });
 
-    it("is at least as wide as its anchor", () => {
-      const { element } = openPicker();
+    it("is at least as wide as its anchor, unless it hugs its rows", () => {
+      const { contextMenu, element } = openPicker();
       expect(element.style.minWidth).toBe("300px");
+      contextMenu.close();
+      expect(openPicker(["Light"], true).element.style.minWidth).toBe("");
     });
 
     it("walks its rows with the arrow keys and picks with Enter or Space", () => {

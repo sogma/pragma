@@ -19,6 +19,8 @@ export interface PickerMenu {
   search?: string;
   ariaLabel: string;
   align?: "start" | "end";
+  // No wider than its rows, for a button much wider than the values it names.
+  hugsRows?: boolean;
   // What the menu opens beside, in place of under the button.
   clearOf?: HTMLElement;
   // Added to the menu, for a picker's own sizes and rows.
@@ -46,6 +48,7 @@ export function openPickerMenu(
     clearOf: menu.clearOf,
     ariaLabel: menu.ariaLabel,
     className: menu.className ? `picker-menu ${menu.className}` : "picker-menu",
+    hugsRows: menu.hugsRows,
     empty: menu.empty,
     slider: menu.slider,
     picker: true,

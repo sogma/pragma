@@ -253,6 +253,9 @@ export interface MenuOpenOptions {
   // the anchor, as a select's list is, and holding focus itself when it has
   // no search box, so its rows answer the arrow keys, Enter and Escape.
   picker?: boolean;
+  // With `picker`: no wider than its rows, under an anchor much wider than
+  // the values it names.
+  hugsRows?: boolean;
   // Start above the checked value when a picker leads with actions.
   highlightFirst?: boolean;
   // Opened by pointing at its anchor, not by a press. Focus stays where it

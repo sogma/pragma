@@ -83,16 +83,23 @@
   max-height: min(480px, 60vh);
 }
 
+/* Under a menu's usual floor, a list of numbers would still be mostly empty. */
+.context-menu.hugs-rows {
+  min-width: 120px;
+}
+
 .picker-menu .context-menu-search {
   font-size: var(--control-font-size);
 }
 
+.context-menu.hugs-rows,
 .picker-menu .context-menu-items,
 .picker-menu .context-menu-results {
   min-height: 0;
   overflow-y: auto;
 }
 
+.context-menu.hugs-rows > *,
 .picker-menu .context-menu-items > *,
 .picker-menu .context-menu-results > * {
   flex: none;

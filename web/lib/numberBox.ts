@@ -5,6 +5,18 @@ import { el, selectOnFocus } from "./dom.ts";
 import { createFieldMark, type FieldMarkShape } from "./fieldMark.ts";
 import { type PickerMenus, togglePickerMenu } from "./picker.ts";
 
+/** Numbers listed under a chevron at the box's end, a pick kept at once. */
+interface NumberPresets {
+  values: readonly number[];
+  menus: PickerMenus;
+  /** The edge of the box the list lines up with. The chevron is at its end. */
+  align?: "start" | "end";
+  /** No wider than its numbers, for a box much wider than they are. */
+  hugsRows?: boolean;
+  /** The family a number is in; a line parts one family from the next. */
+  group?(value: number): string;
+}
+
 export interface NumberBoxOptions {
   /** What the number sets, as its name reads: "Line height". Its tooltip,
    * and the field's accessible name. */
@@ -41,9 +53,7 @@ export interface NumberBoxOptions {
   compact?: boolean;
   /** The number a double click on the label or track puts back. */
   reset?: number;
-  /** Numbers listed under a chevron at the box's end, a pick kept at once;
-   * "end" for a box at the end of its row, so the list's right edge meets it. */
-  presets?: { values: readonly number[]; menus: PickerMenus; align?: "start" | "end" };
+  presets?: NumberPresets;
   /** Draw this number, keep nothing. */
   preview(value: number): void;
   /** Also preview valid numbers as they are typed, leaving the text and caret alone. */
@@ -231,7 +241,7 @@ export function createNumberBox(options: NumberBoxOptions): NumberBox {
 
   // The list hangs from the whole box, as a select's does, so the box takes
   // the focus the menu hands back as it closes and gives it to the number.
-  function presetChevron({ values, menus, align }: NonNullable<NumberBoxOptions["presets"]>): HTMLButtonElement {
+  function presetChevron({ values, menus, group, ...list }: NumberPresets): HTMLButtonElement {
     const button = el("button", "number-box-chevron");
     button.type = "button";
     button.setAttribute("aria-label", `Show ${label.toLowerCase()} presets`);
@@ -243,11 +253,12 @@ export function createNumberBox(options: NumberBoxOptions): NumberBox {
       values.map(
         (n): MenuItem => ({
           label: text(n),
+          group: group?.(n),
           checked: () => n === value,
           run: () => pick(n),
         }),
       );
-    button.addEventListener("click", () => togglePickerMenu(menus, element, { items, ariaLabel: label, align }));
+    button.addEventListener("click", () => togglePickerMenu(menus, element, { items, ariaLabel: label, ...list }));
     return button;
   }
 

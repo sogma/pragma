@@ -372,6 +372,16 @@ describe("createNumberBox", () => {
     expect(menus.open.mock.calls[0][0].items.map((item: { label: string }) => item.label)).toEqual(["12 px", "48 px"]);
   });
 
+  it("parts its presets by family, in a list that can end under the chevron and hug its numbers", () => {
+    const menus = { open: vi.fn(), close: vi.fn(), isOpen: vi.fn(() => false) };
+    const group = (n: number) => (n ? "turned" : "level");
+    const { field } = box({ presets: { values: [0, 45], menus, align: "end", hugsRows: true, group } });
+    field.element.querySelector<HTMLButtonElement>(".number-box-chevron")?.click();
+    const [opened] = menus.open.mock.calls[0];
+    expect([opened.align, opened.hugsRows]).toEqual(["end", true]);
+    expect(opened.items.map((item: { group?: string }) => item.group)).toEqual(["level", "turned"]);
+  });
+
   it("has no chevron without presets", () => {
     expect(box().field.element.querySelector(".number-box-chevron")).toBeNull();
   });

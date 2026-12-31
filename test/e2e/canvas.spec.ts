@@ -3567,10 +3567,10 @@ test("draws shapes alike in the editor, from disk and as its PNG, a stroke along
   const angle = fields.getByRole("textbox", { name: "Rotation" });
   await angle.fill("45");
   await angle.press("Enter");
-  await expect(angle).toHaveValue("45");
+  await expect(angle).toHaveValue("45°");
   await expect(page.getByRole("button", { name: "Reset rotation" })).toHaveCount(0);
   await fields.locator(".field-mark").first().dblclick();
-  await expect(angle).toHaveValue("0");
+  await expect(angle).toHaveValue("0°");
 });
 
 test("previews Film on an image, keeps its grain edits across formats and draws the halo in all three pictures", async ({
@@ -6349,7 +6349,7 @@ test("rotates an oriented image from its handle, then resizes and picks it on it
   expectNear(await sample(await box.screenshot(), points), wanted, "the drag");
   await page.mouse.up();
   await page.keyboard.up("Shift");
-  await expect(angle).toHaveValue("90");
+  await expect(angle).toHaveValue("90°");
   await expect.poll(text).toContain('data-rotation="90"');
   const proof = page.locator(".editor-canvas .canvas-proof");
   await page.getByRole("button", { name: "Pixel view" }).click();
@@ -6358,9 +6358,9 @@ test("rotates an oriented image from its handle, then resizes and picks it on it
   expectNear(await fromDisk(page, path.join(root, canvasPath), points), wanted, "the file from disk");
   expectNear(await asPng(request, canvasPath, points), wanted, "the PNG");
   await page.keyboard.press("ControlOrMeta+z");
-  await expect(angle).toHaveValue("0");
+  await expect(angle).toHaveValue("0°");
   await page.keyboard.press("ControlOrMeta+Shift+z");
-  await expect(angle).toHaveValue("90");
+  await expect(angle).toHaveValue("90°");
   await expect(proof).toBeVisible();
 
   // The bottom right handle is on the left. Grow 20 × 40 to 24 × 48 while
@@ -6381,7 +6381,7 @@ test("rotates an oriented image from its handle, then resizes and picks it on it
   const rotation = page.getByRole("slider", { name: "Rotation", exact: true });
   await rotation.press("Home");
   await expect(rotation).toHaveValue("-180");
-  await expect(angle).toHaveValue("-180");
+  await expect(angle).toHaveValue("-180°");
   await page.keyboard.press("ControlOrMeta+z");
   await expect(rotation).toHaveValue("90");
   await expect(rotation).toBeFocused();
@@ -6389,7 +6389,7 @@ test("rotates an oriented image from its handle, then resizes and picks it on it
   await expect(rotation).toHaveValue("-180");
   await rotation.press("End");
   await expect(rotation).toHaveValue("180");
-  await expect(angle).toHaveValue("180");
+  await expect(angle).toHaveValue("180°");
   await angle.fill("45.25");
   await angle.press("Enter");
   await expect.poll(text).toContain('data-rotation="45.25"');
@@ -6410,6 +6410,44 @@ test("rotates an oriented image from its handle, then resizes and picks it on it
   await expect(rows.first()).toHaveAttribute("aria-selected", "true");
   await page.getByRole("button", { name: "Reset rotation" }).click();
   await expect.poll(text).not.toContain("data-rotation");
+});
+
+test("picks an angle from a list under Rotation's chevron, which scrolls where the window is short", async ({
+  page,
+  request,
+}) => {
+  const { root, canvasPath } = await made(request);
+  const text = fileText(root, canvasPath);
+  await page.goto("/");
+  await noteTabs(page);
+  await inEditor(page, canvasPath);
+  await canvasPanels(page);
+  const angle = page.getByRole("textbox", { name: "Rotation", exact: true });
+  const chevron = page.getByRole("button", { name: "Show rotation presets" });
+  const list = page.getByRole("menu", { name: "Rotation", exact: true });
+  const edges = async (locator: Locator) => {
+    const box = await locator.boundingBox();
+    if (!box) throw new Error("not on screen");
+    return { width: box.width, right: box.x + box.width, bottom: box.y + box.height };
+  };
+
+  await chevron.click();
+  const field = await edges(page.locator(".canvas-rotation .number-box"));
+  expect(await edges(list)).toMatchObject({ width: 120, right: field.right });
+  await expect(list.locator(".menu-item-separated")).toHaveText(["0°", "30°"]);
+  await list.getByRole("menuitemradio", { name: "-90°", exact: true }).click();
+  await expect(angle).toHaveValue("-90°");
+  await expect.poll(text).toContain('data-rotation="270"');
+  // The pick builds an image's settings again. The number keeps the keys.
+  await expect(angle).toBeFocused();
+
+  await page.setViewportSize({ width: 1280, height: 480 });
+  await chevron.click();
+  await page.keyboard.press("End");
+  expect((await edges(list.locator(".highlighted"))).bottom).toBeLessThan((await edges(list)).bottom);
+  await page.keyboard.press("Enter");
+  await expect(angle).toHaveValue("180°");
+  await expect.poll(text).toContain('data-rotation="180"');
 });
 
 test("adds an SVG from Add layer at its own size, and the editor, the file from disk and the PNG agree", async ({

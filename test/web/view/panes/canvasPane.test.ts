@@ -2551,7 +2551,7 @@ describe("scaling a layer", () => {
     const fill = () => track()?.parentElement?.style.getPropertyValue("--amount");
     expect([track()?.min, track()?.max, track()?.value, fill()]).toEqual(["-180", "180", "0", "0.5"]);
     enterNumber(pane, "Rotation", "270");
-    expect([numberField(pane, "Rotation")?.value, track()?.value, fill()]).toEqual(["-90", "-90", "0.25"]);
+    expect([numberField(pane, "Rotation")?.value, track()?.value, fill()]).toEqual(["-90°", "-90", "0.25"]);
     expect(saved()).toContain('data-rotation="270"');
     enterNumber(pane, "Rotation", "178");
     const label = pane.controls?.querySelector(".canvas-rotation .field-mark");
@@ -2559,7 +2559,7 @@ describe("scaling a layer", () => {
       label?.dispatchEvent(new PointerEvent(type, { pointerId: 1, clientX, button: 0 }));
     pointer("pointerdown", 10);
     pointer("pointermove", 22);
-    expect(numberField(pane, "Rotation")?.value).toBe("-176");
+    expect(numberField(pane, "Rotation")?.value).toBe("-176°");
     expect(track()?.value).toBe("-176");
     expect(stage()[0].style.transform).toBe("rotate(184deg)");
     expect(saved()).toContain('data-rotation="178"');
@@ -2584,6 +2584,52 @@ describe("scaling a layer", () => {
     expect(saved()).toContain('data-rotation="32.25"');
     key("Escape");
     expect(stage()[0].style.transform).toBe("rotate(32.25deg)");
+  });
+
+  it("lists angles from a half turn to a half turn, 0 between lines, and keeps a pick as one undo step", async () => {
+    const { pane, deps, saved, stage } = await opened();
+    // The press begins an undo step.
+    const rows = (): (Row & { checked(): boolean })[] => {
+      const chevron = control<HTMLButtonElement>(pane, "Show rotation presets");
+      chevron.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true }));
+      chevron.click();
+      return deps.contextMenu.open.mock.lastCall?.[0].items ?? [];
+    };
+    const pick = (label: string) => row(rows(), label).run();
+    const checked = () => rows().flatMap((item) => (item.checked() ? [item.label] : []));
+    // The number keeps its own Undo, so the canvas is asked from the slider.
+    const undo = () => {
+      pane.controls?.querySelector<HTMLElement>(".canvas-rotation input[type=range]")?.focus();
+      pane.keyEdit("undo");
+    };
+    const turns = [30, 45, 60, 90, 120, 150, 180];
+    expect(rows().map(({ label, group }) => [label, group])).toEqual([
+      ...turns.toReversed().map((turn) => [`-${turn}°`, "-1"]),
+      ["0°", "0"],
+      ...turns.map((turn) => [`${turn}°`, "1"]),
+    ]);
+    expect(checked()).toEqual(["0°"]);
+
+    pick("45°");
+    expect(stage()[0].style.transform).toBe("rotate(45deg)");
+    expect(saved()).toContain('data-rotation="45"');
+    pick("-90°");
+    expect([numberField(pane, "Rotation")?.value, checked()]).toEqual(["-90°", ["-90°"]]);
+    expect(saved()).toContain('data-rotation="270"');
+    undo();
+    expect(saved()).toContain('data-rotation="45"');
+
+    // One angle in the file, so going from one to the other saves nothing.
+    pick("180°");
+    expect(saved()).toContain('data-rotation="180"');
+    deps.scheduleSave.mockClear();
+    for (const end of ["-180°", "180°", "-180°"]) {
+      pick(end);
+      expect([numberField(pane, "Rotation")?.value, checked()]).toEqual([end, [end]]);
+    }
+    expect(deps.scheduleSave).not.toHaveBeenCalled();
+    undo();
+    expect(saved()).toContain('data-rotation="45"');
   });
 
   it("edits percentages of native size, keeping the frame proportional while locked", async () => {
@@ -3490,7 +3536,7 @@ describe("text layers", () => {
     await open();
     const angle = control<HTMLInputElement>(pane, "Rotation");
     enter(angle, "-12.34");
-    expect(angle.value).toBe("-12.34");
+    expect(angle.value).toBe("-12.34°");
     expect(stage()[0].style.transform).toBe("rotate(347.66deg)");
     expect(saved()).toContain('data-rotation="347.66"');
     control<HTMLButtonElement>(pane, "Reset rotation").click();
@@ -3532,7 +3578,7 @@ describe("text layers", () => {
       "W",
     ]);
     expect(control<HTMLInputElement>(pane, "Box width").placeholder).toBe("Auto");
-    expect(control<HTMLInputElement>(pane, "Rotation").value).toBe("0");
+    expect(control<HTMLInputElement>(pane, "Rotation").value).toBe("0°");
     expect(control<HTMLButtonElement>(pane, "Center").getAttribute("aria-pressed")).toBe("true");
     expect(body?.querySelector(".canvas-field")).toBeNull();
   });
@@ -9288,7 +9334,7 @@ describe("a shape layer's settings", () => {
       Y: "20",
       "Layer width (px)": "100",
       "Layer height (px)": "50",
-      Rotation: "0",
+      Rotation: "0°",
     };
     expect(pane.controls?.querySelector(".canvas-place-fields .canvas-slider-reset")).toBeNull();
     expect(boxes(pane)).toEqual({ ...shared, Points: "5", "Inner radius": "38%", "Corner radius": "0 px" });

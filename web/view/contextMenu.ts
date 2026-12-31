@@ -760,7 +760,7 @@ export function createContextMenu(deps: ContextMenuDeps): ContextMenu {
       // takes the roomier one, shortened to fit, rather than covering the
       // anchor that names its value.
       if (options.picker) {
-        element.style.minWidth = `${Math.max(rect.width, element.offsetWidth)}px`;
+        if (!options.hugsRows) element.style.minWidth = `${Math.max(rect.width, element.offsetWidth)}px`;
         const room = Math.max(window.innerHeight - rect.bottom, rect.top) - 2 * VIEWPORT_MARGIN;
         if (element.offsetHeight > room) element.style.maxHeight = `${room}px`;
       }
@@ -870,6 +870,7 @@ export function createContextMenu(deps: ContextMenuDeps): ContextMenu {
       const context = deps.context();
       const element = el("div", "context-menu");
       if (options.className) element.classList.add(...options.className.split(/\s+/).filter(Boolean));
+      if (options.hugsRows) element.classList.add("hugs-rows");
       element.setAttribute("role", "menu");
       const [flyoutItem] = options.flyoutOf ? deps.menus.resolveItems([options.flyoutOf], context, options.arg) : [];
       const ariaLabel = options.ariaLabel ?? flyoutItem?.label;

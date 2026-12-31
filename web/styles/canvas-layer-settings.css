@@ -308,20 +308,14 @@
 
 .canvas-rotation .number-box {
   flex: 1;
-  gap: 2px;
 }
 
 .canvas-rotation .number-box-input {
   width: 7ch;
 }
 
-.canvas-rotation .number-box::after {
-  content: "°";
-  color: var(--text-muted);
-}
-
 /* A signed angle with hundredths needs the room beside a shape's label. */
-@container layer-settings (width < 240px) {
+@container layer-settings (width < 256px) {
   .canvas-layer-settings-body.shape .canvas-field:has(> .canvas-rotation) {
     grid-template-columns: 64px minmax(0, 1fr);
   }

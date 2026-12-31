@@ -679,6 +679,7 @@ const MAX_LINE_HEIGHT = 10;
 const SIZE_PRESETS = [8, 10, 12, 14, 18, 24, 30, 36, 48, 60, 72, 96, 120, 144, 200];
 const LINE_HEIGHT_PRESETS = [1, 1.1, 1.2, 1.25, 1.3, 1.4, 1.5, 1.75, 2];
 const TRACKING_PRESETS = [-100, -75, -50, -25, -10, -5, 0, 5, 10, 25, 50, 75, 100, 200];
+const ROTATION_PRESETS = [-180, -150, -120, -90, -60, -45, -30, 0, 30, 45, 60, 90, 120, 150, 180];
 
 // The settings of each kind of layer that a picture of it in 3D shows, besides
 // those of its depth.
@@ -8451,6 +8452,15 @@ export function createCanvasPane(
       max: Number.MAX_SAFE_INTEGER,
       step: 1,
       decimals: 2,
+      unit: "°",
+      presets: {
+        values: ROTATION_PRESETS,
+        menus: deps.contextMenu,
+        align: "end",
+        hugsRows: true,
+        // Lines part 0 from the turns either way.
+        group: (value) => String(Math.sign(value)),
+      },
       reset: 0,
       preview(value) {
         const current = layerAtPath(shownLayers(), at);
