@@ -211,7 +211,14 @@ function setup(content = NOW) {
     fileWork: fakeFileWork(),
   };
   const pane = createCanvasPane(groupDeps, deps);
-  onTestFinished(() => pane.dispose());
+  onTestFinished(() => {
+    try {
+      // Undecided changes follow their file across panes, even after the pane closes.
+      pane.decideProposal(PATH, false);
+    } finally {
+      pane.dispose();
+    }
+  });
   const list = pane.layers.element;
   const bar = pane.toolbarChange as HTMLElement;
   document.body.replaceChildren(pane.element, list, pane.controls as HTMLElement, bar, pane.inspector as HTMLElement);
