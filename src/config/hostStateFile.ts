@@ -2,6 +2,7 @@
 // approvals, layout and label, the job list and upload ids — under the
 // one rule that keeps them from destroying themselves. See
 // docs/architecture.md's Space identity and state ownership section.
+import { randomUUID } from "node:crypto";
 import {
   closeSync,
   existsSync,
@@ -13,8 +14,9 @@ import {
   rmSync,
   writeSync,
 } from "node:fs";
-import { open } from "node:fs/promises";
+import { mkdir, open, rename, rm } from "node:fs/promises";
 import path from "node:path";
+import { setTimeout as delay } from "node:timers/promises";
 import { withFileLock } from "./fileLock.ts";
 
 /** A host-state file that exists but does not hold a JSON object. Its own
@@ -104,17 +106,51 @@ export function writeHostStateFile(filePath: string, value: unknown, options: { 
 // open. Keep the waits short because this also runs on Electron's main thread.
 const RENAME_RETRIES_MS = [5, 10, 20];
 
+function retryableRename(error: unknown): boolean {
+  const code = (error as NodeJS.ErrnoException).code;
+  return process.platform === "win32" && (code === "EPERM" || code === "EACCES" || code === "EBUSY");
+}
+
 function replaceHostStateFile(tempPath: string, filePath: string): void {
   for (let attempt = 0; ; attempt++) {
     try {
       renameSync(tempPath, filePath);
       return;
     } catch (error) {
-      if (process.platform !== "win32" || attempt >= RENAME_RETRIES_MS.length) throw error;
-      const code = (error as NodeJS.ErrnoException).code;
-      if (code !== "EPERM" && code !== "EACCES" && code !== "EBUSY") throw error;
+      if (attempt >= RENAME_RETRIES_MS.length || !retryableRename(error)) throw error;
       Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, RENAME_RETRIES_MS[attempt]);
     }
+  }
+}
+
+// A job reader in this process may still have the destination open. Yield
+// between attempts so it can close the file, keeping the flushed bytes.
+const ASYNC_RENAME_RETRIES_MS = [10, 20, 40, 80, 160, 320];
+
+export async function writeHostStateFileAsync(filePath: string, value: unknown): Promise<void> {
+  const dir = path.dirname(filePath);
+  await mkdir(dir, { recursive: true });
+  const tempPath = path.join(dir, `.pragma-${randomUUID()}.tmp`);
+  const temp = await open(tempPath, "wx");
+  try {
+    try {
+      await temp.writeFile(`${JSON.stringify(value, null, 2)}\n`);
+      await temp.sync();
+    } finally {
+      await temp.close();
+    }
+    for (let attempt = 0; ; attempt++) {
+      try {
+        await rename(tempPath, filePath);
+        return;
+      } catch (error) {
+        if (attempt >= ASYNC_RENAME_RETRIES_MS.length || !retryableRename(error)) throw error;
+        await delay(ASYNC_RENAME_RETRIES_MS[attempt]);
+      }
+    }
+  } catch (error) {
+    await rm(tempPath, { force: true }).catch(() => undefined);
+    throw error;
   }
 }
 

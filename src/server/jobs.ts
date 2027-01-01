@@ -4,7 +4,7 @@
 // sharing the config directory never rewrite each other's records.
 import { readdir, readFile, rm } from "node:fs/promises";
 import path from "node:path";
-import { withHostStateLock, writeHostStateFile } from "../config/hostStateFile.ts";
+import { withHostStateLock, writeHostStateFileAsync } from "../config/hostStateFile.ts";
 import { globalJobsDir } from "../config/loadConfig.ts";
 import type { ChatImageReference, GenerationCost, JobSettings } from "../protocol/api.ts";
 import { isHiddenName } from "../protocol/entryName.ts";
@@ -164,9 +164,7 @@ export function createFileJobStore(dir = globalJobsDir()): JobStore {
       return jobs.filter((job): job is JobRecord => job !== undefined);
     },
     get: (id) => read(fileOf(id)),
-    async add(job) {
-      writeHostStateFile(fileOf(job.id), job);
-    },
+    add: (job) => writeHostStateFileAsync(fileOf(job.id), job),
     // Locked across processes: a host collecting a job and a run that
     // joined it may both write its stage.
     update: (id, change) =>
@@ -174,11 +172,10 @@ export function createFileJobStore(dir = globalJobsDir()): JobStore {
         const job = await read(fileOf(id));
         if (!job) return undefined;
         const next = change(job);
-        writeHostStateFile(fileOf(id), next);
+        await writeHostStateFileAsync(fileOf(id), next);
         return next;
       }),
-    async remove(id) {
-      await rm(fileOf(id), { force: true });
-    },
+    // An update still replacing its file would bring a dismissed job back.
+    remove: (id) => withHostStateLock(fileOf(id), () => rm(fileOf(id), { force: true })),
   };
 }
