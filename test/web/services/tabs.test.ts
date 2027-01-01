@@ -15,6 +15,8 @@ import type { Tabs, TabsDeps } from "../../../web/services/tabs.ts";
 
 // The one group a fresh workspace module seeds.
 const GROUP = "group-1";
+// What the server's "Not found" is told as.
+const GONE = "This file isn't there any more. It may have been moved or deleted.";
 
 function noteFile(path: string): TextFileResponse {
   return {
@@ -938,7 +940,7 @@ describe("openEntry", () => {
     expect(deps.notify).toHaveBeenCalledExactlyOnceWith("Review this file");
     vi.mocked(deps.loadFile).mockRejectedValue(new ApiError("Not found", 404));
     await tabs.openEntry("Gone.flow.html");
-    expect(deps.notify).toHaveBeenLastCalledWith("Not found");
+    expect(deps.notify).toHaveBeenLastCalledWith(GONE);
     expect(workspace.activeTab()).toMatchObject({ path: "Log.flow.html" });
   });
 
@@ -983,12 +985,20 @@ describe("openEntry", () => {
 
   it("reports a failed open instead of letting the rejection escape", async () => {
     const { tabs, deps } = await setup({
-      loadFile: vi.fn(async () => {
+      mount: vi.fn(async () => {
         throw new Error("disk on fire");
       }),
     });
     await expect(tabs.openEntry("a.md")).resolves.toBeUndefined();
-    expect(deps.notify).toHaveBeenCalledWith("disk on fire");
+    expect(deps.notify).toHaveBeenCalledExactlyOnceWith("disk on fire");
+  });
+
+  it("says so when the server's word for a file is another kind than its name's", async () => {
+    const { tabs, deps, workspace } = await setup();
+    await tabs.openEntry("a.md");
+    await tabs.openEntry("Shots.table.html"); // served as a note
+    expect(deps.notify).toHaveBeenCalledExactlyOnceWith("Couldn't open “Shots”.");
+    expect(workspace.activeTab()).toMatchObject({ kind: "document", path: "a.md" });
   });
 });
 
@@ -1940,7 +1950,7 @@ describe("a file that can't be read for now", () => {
       expect(deps.notify).not.toHaveBeenCalled();
       await tabs.switchTo(GROUP, 1);
       expect(group.tabs[1]).toEqual({ kind: "empty" });
-      expect(deps.notify).toHaveBeenCalledExactlyOnceWith("Not found");
+      expect(deps.notify).toHaveBeenCalledExactlyOnceWith(GONE);
       expect(deps.showReadFailure).not.toHaveBeenCalled();
     });
 
@@ -2106,6 +2116,148 @@ describe("a file that can't be read for now", () => {
       expect(vi.getTimerCount()).toBe(1);
     });
 
+    describe("opened by a click", () => {
+      const away = "This library's folder can't be reached right now.";
+
+      it.each([{ kind: "document", path: "shots.fountain" } as const, ...kinds])(
+        "opens a $kind tab that says why, and shows the file its next try reads",
+        async (tab) => {
+          const { tabs, deps, group, failing, loadFile, shown } = await setupPanes(oneSide([pdf]), {
+            [tab.path]: unreachable,
+          });
+          await launch(tabs);
+          await tabs.openEntry(tab.path, tab.kind === "applet-source" ? { view: "code" } : {});
+          expect(group.tabs).toMatchObject([tab]);
+          expect(deps.showReadFailure).toHaveBeenCalledExactlyOnceWith(group, failure("shots"));
+          expect(deps.notify).not.toHaveBeenCalled();
+          expect(shown).toEqual([`pdf c.pdf in ${GROUP}`]); // no pane comes up only to fail again
+
+          delete failing[tab.path];
+          loadFile.mockClear();
+          await vi.advanceTimersByTimeAsync(1_000);
+          expect(loadFile).toHaveBeenCalledExactlyOnceWith(tab.path);
+          expect(shown.at(-1)).toBe(`${tab.kind} ${tab.path} in ${GROUP}`);
+          expect(vi.getTimerCount()).toBe(0);
+        },
+      );
+
+      it("says why wherever it lands: a new tab, the side, or a step back to where it was left", async () => {
+        const { tabs, deps, workspace, group, failing, shown } = await setupPanes(oneSide([note]));
+        await launch(tabs);
+        const [left] = group.tabs;
+        if (left.kind === "document") left.scrollTop = 120;
+        await tabs.openEntry(flow.path);
+
+        for (const path of [note.path, table.path, canvas.path]) failing[path] = () => refusal(away, 503);
+        await tabs.go("back");
+        expect(group.tabs).toMatchObject([{ ...note, scrollTop: 120 }]);
+        expect(deps.showReadFailure).toHaveBeenLastCalledWith(group, failure("a", away));
+        await tabs.openEntryBeside(table.path);
+        expect(group.tabs).toMatchObject([note, table]);
+        expect(deps.showReadFailure).toHaveBeenLastCalledWith(group, failure("shots", away));
+        await tabs.openToSide(canvas.path);
+        const right = workspace.focusedGroup();
+        expect(right.tabs).toEqual([canvas]);
+        expect(deps.showReadFailure).toHaveBeenLastCalledWith(right, failure("shots", away));
+
+        for (const path of Object.keys(failing)) delete failing[path];
+        await vi.advanceTimersByTimeAsync(1_000);
+        expect(shown.slice(-2)).toEqual([`table ${table.path} in ${GROUP}`, `canvas ${canvas.path} in ${right.id}`]);
+        await tabs.switchTo(GROUP, 0);
+        expect(deps.mount).toHaveBeenLastCalledWith(
+          group,
+          expect.objectContaining({ ...note, scrollTop: 120 }),
+          noteFile(note.path),
+        );
+        expect(deps.notify).not.toHaveBeenCalled();
+      });
+
+      it("leaves the page alone when the server refuses the file or has none, with its words", async () => {
+        const skill = ".agents/skills/review/pic.png";
+        const { tabs, deps, group, shown } = await setupPanes(oneSide([pdf]), {
+          "a.md": () => refusal("Not found", 404),
+          [table.path]: () => refusal("Review this file", 409),
+          [skill]: () => refusal("Only a skill's Markdown files open in a tab", 400),
+        });
+        await launch(tabs);
+        for (const path of ["a.md", table.path, skill]) await tabs.openEntry(path);
+        expect(vi.mocked(deps.notify).mock.calls).toEqual([
+          [GONE],
+          ["Review this file"],
+          ["Only a skill's Markdown files open in a tab"],
+        ]);
+        expect(group.tabs).toEqual([pdf]);
+        expect(shown).toEqual([`pdf c.pdf in ${GROUP}`]);
+        expect(deps.showReadFailure).not.toHaveBeenCalled();
+        expect(vi.getTimerCount()).toBe(0);
+      });
+
+      it("leaves a newer open alone, however its own read comes out", async () => {
+        const { tabs, deps, group, loadFile } = await setupPanes(oneSide([pdf]));
+        await launch(tabs);
+        for (const late of [undefined, unreachable(), await refusal("Not found", 404)]) {
+          let answer = () => {};
+          loadFile.mockImplementationOnce(
+            (path) =>
+              new Promise((resolve, reject) => (answer = () => (late ? reject(late) : resolve(servedFile(path))))),
+          );
+          const first = tabs.openEntry(table.path);
+          await vi.advanceTimersByTimeAsync(0);
+          await tabs.openEntry("a.md");
+          answer();
+          await first;
+          expect(group.tabs).toMatchObject([note]);
+          await tabs.openEntry("c.pdf");
+        }
+        expect(deps.notify).not.toHaveBeenCalled();
+        expect(deps.showReadFailure).not.toHaveBeenCalled();
+      });
+
+      it("fails a run's open instead, opening nothing, though not for what the pane asks for beside its file", async () => {
+        let why: Error | undefined;
+        const { tabs, deps, workspace, failing, shown } = await setupPanes(
+          oneSide([note]),
+          { [table.path]: () => refusal(away, 503) },
+          async () => {
+            if (why) throw why;
+          },
+        );
+        await launch(tabs);
+        await expect(tabs.openBeside(table.path, GROUP)).rejects.toThrow(away);
+        failing[table.path] = unreachable;
+        await expect(tabs.openBeside(table.path, GROUP)).rejects.toThrow("Failed to fetch");
+        expect(workspace.groups()).toHaveLength(1);
+        expect(deps.showReadFailure).not.toHaveBeenCalled();
+        expect(vi.getTimerCount()).toBe(0);
+
+        delete failing[table.path];
+        why = await refusal("Failed to read the rows: 500", 500);
+        await tabs.openBeside(table.path, GROUP);
+        const [, right] = workspace.groups();
+        expect(right.tabs).toEqual([table]);
+        expect(deps.showReadFailure).toHaveBeenCalledExactlyOnceWith(
+          right,
+          failure("shots", "Failed to read the rows: 500"),
+        );
+        why = undefined;
+        await vi.advanceTimersByTimeAsync(1_000);
+        expect(shown.at(-1)).toBe(`table ${table.path} in ${right.id}`);
+        expect(deps.notify).not.toHaveBeenCalled();
+      });
+
+      it("leaves a running Applet up when its code can't be read, with an alert saying why", async () => {
+        const [, , , applet] = kinds;
+        const { tabs, deps, group, failing } = await setupPanes(oneSide([applet]));
+        await launch(tabs);
+        failing[applet.path] = unreachable;
+        await tabs.openAppletCode(applet.path);
+        expect(group.tabs).toEqual([applet]);
+        expect(deps.mount).toHaveBeenCalledTimes(1);
+        expect(deps.notify).toHaveBeenCalledExactlyOnceWith("Couldn't open “shots”. Pragma isn't answering.");
+        expect(vi.getTimerCount()).toBe(0);
+      });
+    });
+
     // Its file comes by a route of its own, and its pane reads it again.
     describe("of a skill", () => {
       const SKILL = ".agents/skills/review/SKILL.md";
@@ -2173,17 +2325,14 @@ describe("a file that can't be read for now", () => {
         expect(deps.notify).not.toHaveBeenCalled();
         await tabs.switchTo(GROUP, 1);
         expect(group.tabs).toEqual([{ kind: "empty" }, { kind: "empty" }, pdf]);
-        expect(deps.notify).toHaveBeenCalledExactlyOnceWith("Not found");
+        expect(deps.notify).toHaveBeenCalledExactlyOnceWith(GONE);
 
         await tabs.switchTo(GROUP, 2);
         await tabs.openSkill(SKILL);
         expect(group.tabs[2]).toEqual(pdf);
         await tabs.openEntryBeside(off);
         expect(group.tabs).toHaveLength(3);
-        expect(vi.mocked(deps.notify).mock.calls.slice(1)).toEqual([
-          ["Not found"],
-          ["User skills are off in Settings"],
-        ]);
+        expect(vi.mocked(deps.notify).mock.calls.slice(1)).toEqual([[GONE], ["User skills are off in Settings"]]);
         expect(deps.showReadFailure).not.toHaveBeenCalled();
       });
 
@@ -3132,6 +3281,22 @@ describe("a pair that scrolls as one", () => {
     unpair();
     await tabs.openEntry("d.md");
     expect(shows()).toEqual(["a.md", "d.md"]);
+  });
+
+  it("shows a note that can't be read on both sides, the pair holding until it comes", async () => {
+    const { tabs, workspace, shows, deps } = await pair();
+    vi.useFakeTimers();
+    onTestFinished(() => void vi.useRealTimers());
+    vi.mocked(deps.loadFile).mockRejectedValue(new TypeError("Failed to fetch"));
+    await tabs.openEntry("b.md");
+    expect(shows()).toEqual(["b.md", "b.md"]);
+    expect(vi.mocked(deps.showReadFailure).mock.calls.map(([group]) => group)).toEqual(workspace.groups().toReversed());
+
+    vi.mocked(deps.loadFile).mockImplementation(async (path) => servedFile(path));
+    vi.mocked(deps.mount).mockClear();
+    await vi.advanceTimersByTimeAsync(1_000);
+    expect(vi.mocked(deps.mount).mock.calls.map(([, tab]) => tabPath(tab))).toEqual(["b.md", "b.md"]);
+    expect(deps.notify).not.toHaveBeenCalled();
   });
 
   it("leaves the other side alone when it moved on while the open was loading", async () => {
