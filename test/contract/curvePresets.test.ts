@@ -28,7 +28,7 @@ describe("Curves presets", () => {
     expect(personal).toEqual([]);
     expect(personalError).toBeUndefined();
     expect(pragma[0]).toEqual(faded);
-    expect(pragma).toHaveLength(8);
+    expect(pragma).toHaveLength(9);
     for (const preset of pragma) expect(parseCurves(preset.settings)).toBeDefined();
     const blue = pragma.find(({ name }) => name === "Blue hour");
     expect.assert(blue);
