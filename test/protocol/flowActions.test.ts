@@ -3,7 +3,6 @@ import path from "node:path";
 import { pathToFileURL } from "node:url";
 import { assert, describe, expect, it, vi } from "vitest";
 import { bundled } from "../../src/config/bundled.ts";
-import { contentHashFor, parseAppletFile } from "../../src/protocol/appletFile.ts";
 import { buttonGlyphType, flowActions } from "../../src/protocol/flowActions.ts";
 import { actionGraph, analyzeFlow, prepareRun, upstreamGraph } from "../../src/protocol/flowCompile.ts";
 import { type NodeExecutionContext, rootPathOf, rowsTableOf } from "../../src/protocol/flowExecutors.ts";
@@ -412,70 +411,6 @@ describe("a Button's click", () => {
     expect(request.instruction).not.toContain("Translation memory");
   });
 
-  it.each([{ places: [2] }, { places: [0, 1, 2, 3, 4] }])(
-    "finds matches for the ticked passages at $places, keeping even those with no match in order",
-    async ({ places }) => {
-      const table = await templateTable("passages.table.html");
-      table.rows.push({ values: { source: "Bicycle rentals are available at reception." } });
-      const toolkit = table.links?.find((link) => link.endsWith("find-matches.flow.html"));
-      assert.isDefined(toolkit);
-      const file = new URL(toolkit, translationProject);
-      const flow = parseFlowFile(await readFile(file, "utf8"));
-      assert.isDefined(flow);
-      const button = flowActions(flow.graph).find((action) => action.label === "Find matches");
-      assert.isDefined(button);
-      const appletPath = "format-matches.applet.html";
-      const { html, manifest } = parseAppletFile(await readFile(new URL(appletPath, file), "utf8"));
-      expect(flow.graph.nodes.find((node) => node.type === "applet")?.config).toMatchObject({
-        appletPath,
-        appletHash: contentHashFor(html),
-        ports: manifest.ports,
-      });
-
-      const run = context(false);
-      const memory = await templateTable("memory.table.html");
-      const shown: string[] = [];
-      run.flowPath = `clients/Lodge/${toolkit}`;
-      run.document = {
-        path: "clients/Lodge/passages.table.html",
-        hasSelection: false,
-        read: () => ({ content: "", selection: "" }),
-        rows: { columns: table.columns, rows: places.map((place) => table.rows[place]), places },
-        replaceSelection: vi.fn(),
-        showResult: (lines) => shown.push(...lines),
-      };
-      answerReads(run, { "../memory.table.html": memory });
-      // The Applet runs in a browser frame. Echo its inputs so the result
-      // shows which matches reached it for each passage, including empty lists.
-      run.computeApplet = async ({ inputs }) => ({ report: JSON.stringify(inputs) });
-      const result = await click(flow.graph, button.nodeId, run);
-
-      expect([...result.errors]).toEqual([]);
-      expect(vi.mocked(run.ensureCapability).mock.calls).toEqual([
-        [{ type: "readCurrentDocument" }],
-        [{ type: "readFile", path: "../memory.table.html" }],
-      ]);
-      expect(run.access.read).toHaveBeenCalledExactlyOnceWith("flow", run.flowPath, "../memory.table.html");
-      expect(run.access.generate).not.toHaveBeenCalled();
-      expect(run.access.updateRow).not.toHaveBeenCalled();
-      expect(run.access.addRow).not.toHaveBeenCalled();
-      expect(run.document.replaceSelection).not.toHaveBeenCalled();
-      const matches = [
-        [{ ...memory.rows[7].values, match_score: 100 }],
-        [{ ...memory.rows[8].values, match_score: 95 }],
-        [{ ...memory.rows[4].values, match_score: 88 }],
-        [{ ...memory.rows[6].values, match_score: 79 }],
-        [],
-      ];
-      expect(shown.map((line) => JSON.parse(line))).toEqual(
-        places.map((place) => ({
-          passage: { type: "text", value: table.rows[place].values.source },
-          matches: { type: "object", value: matches[place] },
-        })),
-      );
-    },
-  );
-
   it.each([2, 0])(
     "applies choice %i only to the active passage in a copy of the translation project",
     async (index) => {
@@ -508,6 +443,7 @@ describe("a Button's click", () => {
       assert.isDefined(prepared);
       const result = await runPrepared(prepared, run);
       expect([...result.errors]).toEqual([]);
+      expect(run.access.generate).not.toHaveBeenCalled();
       expect(run.selectItem).toHaveBeenCalledWith({
         question: "Choose a draft translation",
         template: "**{{match_score}}% match**\n{{source}}\n---\n{{translation}}",

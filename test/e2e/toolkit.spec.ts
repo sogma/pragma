@@ -41,6 +41,7 @@ test("Active Row follows focus and inserts a chosen translation only into its or
     .first()
     .click();
   await expect(tool).toContainText("79% match");
+  await expect(tool).toContainText("El invierno no tiene prisa");
   await expect(tool).not.toContainText("88% match");
   await tool.getByRole("button", { name: "Skip" }).click();
   await expect(rows.last()).toContainText("To translate");
@@ -76,38 +77,6 @@ test("Active Row follows focus and inserts a chosen translation only into its or
   await expect(tool).toContainText("79% match");
   await expect(row).toContainText("Una traducción revisada.");
   await expect(tool.getByRole("button", { name: "Next row" })).toBeDisabled();
-  await page.locator(".editor-tab.active .editor-tab-close").click();
-});
-
-test("Find matches shows one translation memory result per selected passage", async ({ page }) => {
-  await page.goto("/");
-  await openFolder(page, "projects");
-  await openFolder(page, "projects/translation");
-  await (await treeRow(page, "projects/translation/passages.table.html")).click();
-  const rows = page.locator(".editor-table:visible").getByRole("checkbox", { name: "Select row", exact: true });
-  await rows.nth(2).check();
-  if (!(await page.locator("#right-sidebar").isVisible())) await page.locator("#header-right-sidebar-toggle").click();
-  await page.locator("#inspector-tab-tools").click();
-  const find = page.locator("#button-list .run-button", { hasText: "Find matches" });
-  await find.click();
-  await page.getByRole("dialog", { name: "Flow permissions" }).getByRole("button", { name: "Allow" }).click();
-  const results = page.locator("#action-results .action-result");
-  await expect(results).toHaveCount(1);
-  await expect(results).toContainText("Spring rates start at $120");
-  await expect(results).toContainText("88% match");
-  await expect(results).toContainText("Winter rates start at $95");
-  await expect(results).toContainText("Las tarifas de invierno");
-
-  await rows.nth(0).check();
-  await rows.nth(3).check();
-  await find.click();
-  await expect(results).toHaveCount(3);
-  await expect(results.nth(0)).toContainText("Spring comes early");
-  await expect(results.nth(0)).toContainText("100% match");
-  await expect(results.nth(0)).toContainText("La primavera llega temprano al valle");
-  await expect(results.nth(1)).toContainText("88% match");
-  await expect(results.nth(2)).toContainText("79% match");
-  await expect(results.nth(2)).toContainText("El invierno no tiene prisa");
   await page.locator(".editor-tab.active .editor-tab-close").click();
 });
 

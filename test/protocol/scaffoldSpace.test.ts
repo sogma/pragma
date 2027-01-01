@@ -70,8 +70,6 @@ describe("scaffoldSpace", () => {
       "add-to-glossary.flow.html",
       "add-to-memory.flow.html",
       "choose-translation.flow.html",
-      "find-matches.flow.html",
-      "format-matches.applet.html",
       "match-memory.flow.html",
       "review.flow.html",
       "translate-passages.flow.html",
