@@ -104,9 +104,9 @@ import type {
   FlowReadResult,
   SpaceTreeNode,
 } from "../core/apiClient.ts";
-import type { GradingPresets } from "../lib/canvasGrading.ts";
 import { openColorPicker } from "../lib/colorPicker.ts";
 import { type Disposable, toDisposable } from "../lib/disposable.ts";
+import type { GradingPresets } from "../lib/gradingPresetPicker.ts";
 import { createInlineError } from "../lib/inlineError.ts";
 import type { ModelKind } from "../lib/modelPicker.ts";
 import { createScoreControl } from "../lib/scoreControl.ts";
@@ -783,7 +783,7 @@ export function createNodeCards(deps: NodeCardDeps): NodeCards {
     }
   }
 
-  function createMediaContent(node: FlowNodeInstance): HTMLElement {
+  function createMediaContent(node: FlowNodeInstance, title: HTMLElement): HTMLElement {
     const before = mediaCards.get(node.id);
     const common = {
       editable: !deps.fileLocked(),
@@ -794,6 +794,7 @@ export function createNodeCards(deps: NodeCardDeps): NodeCards {
     const card = isAdjustmentNode(node.type)
       ? createAdjustmentCard(node, node.type, {
           ...common,
+          title,
           previewResult: deps.previewResult,
           contextMenu: deps.contextMenu,
           gradingPresets: deps.gradingPresets,
@@ -3283,7 +3284,7 @@ export function createNodeCards(deps: NodeCardDeps): NodeCards {
         contentEl.append(createNodeConfig(...boxFields.map((field) => createConfigField(flowNode, field))));
       }
     } else if (isAdjustmentNode(flowNode.type) || flowNode.type === VOLUME_NODE_TYPE) {
-      contentEl.appendChild(createMediaContent(flowNode));
+      contentEl.appendChild(createMediaContent(flowNode, titleEl));
     } else if (flowNode.type === APPLET_NODE_TYPE) {
       contentEl.appendChild(createAppletContent(flowNode));
     } else if (flowNode.type === "chart") {

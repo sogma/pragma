@@ -126,6 +126,24 @@
   font-weight: 600;
 }
 
+/* Fit the controls into the title padding so the pins stay level with
+   those of neighboring cards. */
+.flow-node-presets {
+  display: flex;
+  align-items: center;
+  min-width: 0;
+  max-width: 40%;
+  margin-block: -4px;
+  margin-inline: auto -7px;
+  font-weight: 400;
+}
+
+.flow-node-presets .canvas-adjustment-preset {
+  --picker-gap: 2px;
+  max-width: none;
+  padding-inline: 2px;
+}
+
 /* How many pins a card hides, at the title's end, after the disabled tag
    when there is one. Not on a collapsed card, which hides every pin. */
 .flow-node-unused-count {
@@ -163,7 +181,9 @@
   margin-left: 0;
 }
 
-.flow-node.collapsed .flow-node-unused-count {
+.flow-node.collapsed .flow-node-unused-count,
+.flow-node.collapsed .flow-node-presets,
+.flow-node-name-input ~ .flow-node-presets {
   display: none;
 }
 

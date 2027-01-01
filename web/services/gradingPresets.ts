@@ -26,29 +26,51 @@ function read() {
   return presets;
 }
 
-export function createGradingPresets(dialog: () => Pick<DialogService, "prompt">) {
+export function createGradingPresets(dialog: () => Pick<DialogService, "prompt" | "confirm">) {
   return {
-    list: () => read() ?? [],
-    async save(grading: ColorGrading) {
-      await dialog().prompt({
+    list: read,
+    async save(grading: ColorGrading, selectedPersonalName?: string) {
+      const dialogs = dialog();
+      const saved = await dialogs.prompt({
         title: "Save Color grading preset",
-        message: "Use this preset across spaces in this browser.",
+        message: "Save to Personal for use in all your spaces in this browser.",
         label: "Name",
+        value: selectedPersonalName ?? "",
         submitLabel: "Save",
+        busyLabel: "Saving…",
         validate: (value) => (validName(value) ? undefined : "Enter a name on one line."),
-        submit(value) {
+        async submit(value) {
           const name = value.trim();
-          const saved = read();
-          if (!saved) return "Your saved presets could not be read.";
-          if ([...GRADING_PRESETS, ...saved].some((preset) => entryNameKey(preset.name) === entryNameKey(name)))
-            return "A preset with this name already exists.";
-          saved.push({ name, grading });
+          const key = entryNameKey(name);
+          const matches = (preset: { name: string }) => entryNameKey(preset.name) === key;
+          if (GRADING_PRESETS.some(matches)) return "A Pragma preset already has this name.";
+          let personal = read();
+          if (!personal) return "Your saved presets could not be read.";
+          const match = personal.find(matches);
+          if (match) {
+            const replace = await dialogs.confirm({
+              title: "Replace preset?",
+              message: `Replace “${match.name}” in Personal with this grade?`,
+              confirmLabel: "Replace",
+            });
+            if (!replace) return "Choose a different name to save a new preset.";
+            // The whole collection is written together. Keep other saves made
+            // during confirmation and replace only the grade the user saw.
+            personal = read();
+            if (!personal) return "Your saved presets could not be read.";
+            const current = personal.find(matches);
+            if (current?.name !== match.name || formatGrading(current.grading) !== formatGrading(match.grading))
+              return "This preset changed while you were saving. Try again.";
+            current.name = name;
+            current.grading = grading;
+          } else personal.push({ name, grading });
           gradingPresets.set(
-            JSON.stringify(saved.map(({ name, grading }) => ({ name, settings: formatGrading(grading) }))),
+            JSON.stringify(personal.map(({ name, grading }) => ({ name, settings: formatGrading(grading) }))),
           );
           return undefined;
         },
       });
+      return saved?.trim();
     },
   };
 }

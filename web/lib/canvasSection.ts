@@ -36,6 +36,13 @@ export function createSectionEye(name: string, toggle: () => void) {
   };
 }
 
+export function createSectionReset(name: string, reset: () => void) {
+  const button = iconButton("canvas-slider-reset", `Reset ${name}`);
+  button.append(el("span", "canvas-slider-reset-glyph"));
+  button.addEventListener("click", reset);
+  return button;
+}
+
 export function createSectionPresets(name: string, menus: PickerMenus, items: () => MenuItem[]): HTMLButtonElement {
   const label = `${name} presets`;
   const button = iconButton("canvas-section-presets", label);

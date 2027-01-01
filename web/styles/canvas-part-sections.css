@@ -136,11 +136,16 @@
   background-color: currentColor;
 }
 
-.canvas-part-head:has(> .canvas-curve-preset) .canvas-section-toggle {
+.canvas-part-head:has(> .canvas-adjustment-preset) .canvas-section-toggle {
   flex: 1 0 auto;
 }
 
-.canvas-curve-preset {
+/* Reserve room for Custom, reset and visibility even in a narrow sidebar. */
+.canvas-part-head:has(> .canvas-slider-reset) .canvas-section-toggle {
+  max-width: calc(100% - 124px);
+}
+
+.canvas-adjustment-preset {
   --picker-gap: 4px;
   max-width: 45%;
   height: 24px;
@@ -153,12 +158,12 @@
   font-size: var(--small-font-size);
 }
 
-.canvas-curve-preset:disabled {
+.canvas-adjustment-preset:disabled {
   opacity: 0.4;
   cursor: default;
 }
 
-.canvas-curve-preset:is(:hover, :focus-visible, [aria-expanded="true"]):not(:disabled) {
+.canvas-adjustment-preset:is(:hover, :focus-visible, [aria-expanded="true"]):not(:disabled) {
   background: color-mix(in srgb, var(--text-primary) 10%, transparent);
   color: var(--text-highlight);
 }

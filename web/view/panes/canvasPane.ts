@@ -96,7 +96,8 @@ import {
   shapeProportion,
 } from "../../../src/protocol/canvasShape.ts";
 import { normalizeRotation, rotatedBox, rotatePoint, rotationOffset } from "../../../src/protocol/canvasTransform.ts";
-import { type Curves, formatCurves } from "../../../src/protocol/curves.ts";
+import { formatGrading } from "../../../src/protocol/colorGrading.ts";
+import { formatCurves } from "../../../src/protocol/curves.ts";
 import { entryNameKey, uploadedFileName } from "../../../src/protocol/entryName.ts";
 import { isBuiltInLook } from "../../../src/protocol/looks.ts";
 import { type LutRead, readLutFile } from "../../../src/protocol/lutFile.ts";
@@ -194,6 +195,7 @@ import {
   canvasField as field,
   type LookChange,
 } from "../../lib/adjustmentFields.ts";
+import type { PresetChoice } from "../../lib/adjustmentPresetPicker.ts";
 import { movedSelection, onePart, type SelectedArea } from "../../lib/areaParts.ts";
 import { feelsPressure, pressureShare, steppedSize } from "../../lib/brushSettings.ts";
 import { type AreaTool, createCanvasArea, type Point } from "../../lib/canvasArea.ts";
@@ -313,6 +315,7 @@ import { flash } from "../../lib/flash.ts";
 import { followStroke } from "../../lib/followStroke.ts";
 import { type FontMenu, fontMenuItems, type InstalledFonts } from "../../lib/fontPicker.ts";
 import { bindFrameStats, type StatsSwitch } from "../../lib/frameStats.ts";
+import { createGradingPresetPicker } from "../../lib/gradingPresetPicker.ts";
 import { attachEditInputHandlers } from "../../lib/inlineEdit.ts";
 import { isRestyled, keepsLook, lastText, lookAt, lookFrom, readLast } from "../../lib/lastLook.ts";
 import { LINKED_FILE_MENU, LINKED_FROM_MENU } from "../../lib/linkMenus.ts";
@@ -388,7 +391,7 @@ import { exportCanvas, type LeftOutLayer } from "../../services/canvasExport.ts"
 import { type CanvasSizeChoice, openCanvasSizeDialog } from "../../services/canvasSizeDialog.ts";
 import type { CommandContext, CommandRegistry } from "../../services/commands.ts";
 import { type ContextCanvasMode, contextCanvasMode, contextView } from "../../services/contextPicks.ts";
-import { type CurveChoice, createCurvePresetPicker } from "../../services/curvePresetPicker.ts";
+import { createCurvePresetPicker } from "../../services/curvePresetPicker.ts";
 import { type DialogService, dialogsOver } from "../../services/dialog.ts";
 import type { EditorPane, EditorPaneDescriptor, OpenContext, PaneGroup } from "../../services/editorPanes.ts";
 import { createGradingPresets } from "../../services/gradingPresets.ts";
@@ -1262,7 +1265,7 @@ interface LayerSelection {
 // What an Undo or Redo shows beside the text it restores.
 interface ShownEdit {
   selected: LayerPath | undefined;
-  curvePicks: ReadonlyMap<string, CurveChoice>;
+  presetPicks: ReadonlyMap<string, PresetChoice | null>;
   multiple?: LayerSelection;
   onMask: boolean;
   origin: { x: number; y: number };
@@ -1403,11 +1406,11 @@ export function createCanvasPane(
   const historyList = createCanvasHistory(history, jumpHistory);
   const offGone = deps.painted.onGone((name) => history.forget((text) => text.includes(name)));
   // A preset name is a choice in this editor. Undo can restore it even
-  // though the canvas only saves the points.
-  let curvePicks: ReadonlyMap<string, CurveChoice> = new Map();
+  // though the canvas only saves the adjustment values.
+  let presetPicks: ReadonlyMap<string, PresetChoice | null> = new Map();
   const shownNow = (): ShownEdit => ({
     selected,
-    curvePicks,
+    presetPicks,
     multiple,
     onMask: currentMask() !== undefined,
     origin,
@@ -5529,7 +5532,7 @@ export function createCanvasPane(
     if (text !== step.text) history.replaced(text);
     deps.painted.use(path, text);
     const shown = step.view;
-    curvePicks = shown.curvePicks;
+    presetPicks = shown.presetPicks;
     if (shown.origin.x !== origin.x || shown.origin.y !== origin.y) {
       panBy({ x: shown.origin.x - origin.x, y: shown.origin.y - origin.y });
     }
@@ -6839,7 +6842,7 @@ export function createCanvasPane(
       if (!layer) return;
       bar.classList.toggle("concealed", isShut(layer, part));
       paintPart(glyph, layer, part);
-      if ("adjust" in part && kindOf(layer, part) === "curves") showCurvePicker(eye, { at, index: part.adjust });
+      if ("adjust" in part) showPresetPicker(eye, { at, index: part.adjust });
       showEye(eye, at, layer, part);
     },
     toggleHidden: ({ at, part }) => toggleHidden(at, part),
@@ -8897,61 +8900,102 @@ export function createCanvasPane(
     };
   }
 
-  const curvePickers = new WeakMap<HTMLElement, ReturnType<typeof createCurvePresetPicker>>();
-  let curveTrial: { original: Curves; curves: Curves } | undefined;
+  const presetDialog = () => dialogsOver(deps.dialog(), group.element);
+  const gradingPresets = createGradingPresets(presetDialog);
+  const presetPickers = new WeakMap<HTMLElement, ReturnType<typeof createLookPicker>>();
+  let presetTrial: { original: AdjustmentLook; change: LookChange } | undefined;
 
-  function showCurvePicker(before: HTMLElement, target: LookTarget): void {
-    const { at, index } = target;
-    const layer = layerAtPath(layers, at);
-    const look = lookOf(layer, index);
-    if (!layer || look?.filter !== "curves") return;
-    let picker = curvePickers.get(before);
-    if (!picker) {
-      picker = createCurvePresetPicker({
-        menus: deps.contextMenu,
-        dialog: () => dialogsOver(deps.dialog(), group.element),
-        announce: (message) => group.announce(message),
-      });
-      curvePickers.set(before, picker);
-      before.before(picker.button);
-    }
-    picker.button.hidden = false;
-    // Removing a different adjustment shifts the index of this curve.
+  function createLookPicker(filter: "curves" | "color-grading") {
+    const menus = deps.contextMenu;
+    if (filter === "color-grading") return { filter, ...createGradingPresetPicker({ menus, presets: gradingPresets }) };
+    return {
+      filter,
+      ...createCurvePresetPicker({ menus, dialog: presetDialog, announce: (message) => group.announce(message) }),
+    };
+  }
+
+  // Removing an adjustment of another kind shifts the index but not the
+  // ordinal among adjustments of this kind.
+  function presetKey(layer: CanvasLayer, { at, index }: LookTarget, filter: LookKind) {
     const ordinal =
       index !== undefined && takesEffects(layer)
-        ? layer.adjustments?.slice(0, index).filter((part) => part.filter === "curves").length
+        ? layer.adjustments?.slice(0, index).filter((part) => part.filter === filter).length
         : undefined;
-    const key = `${layer.id ?? pathKey(at)}/${ordinal ?? "layer"}`;
-    const picked = curvePicks.get(key);
-    const edits = lookEdits(() => target, "curves");
-    picker.show({
-      curves: look.curves,
-      selected: picked?.settings === formatCurves(look.curves) ? picked : undefined,
-      editable: canEditLayer(at),
-      preview(curves) {
-        curveTrial = curves && { original: look.curves, curves };
-        if (curves) edits.preview({ curves });
-        else drawStage();
-        if (index !== undefined) drawSections();
-        else if (selectedLayer() === layer) adjustmentPanel?.show(look);
-      },
-      pick(choice, curves) {
-        if (selectedLayer() !== layer || !canEditLayer(at)) return;
-        if (curves) edits.change({ curves });
-        const next = new Map(curvePicks);
-        if (choice) next.set(key, choice);
-        else next.delete(key);
-        curvePicks = next;
-        if (index === undefined) drawSettingsHead();
-        else drawSections();
-      },
-    });
+    return `${layer.id ?? pathKey(at)}/${filter}/${ordinal ?? "layer"}`;
+  }
+
+  function rememberPreset(target: LookTarget, filter: LookKind, choice?: PresetChoice) {
+    const layer = layerAtPath(layers, target.at);
+    if (!layer || lookOf(layer, target.index)?.filter !== filter) return;
+    presetPicks = new Map(presetPicks).set(presetKey(layer, target, filter), choice ?? null);
+    if (target.index === undefined) drawSettingsHead();
+    else drawSections();
+  }
+
+  function showPresetPicker(before: HTMLElement, target?: LookTarget): boolean {
+    const layer = target && layerAtPath(layers, target.at);
+    const look = target && lookOf(layer, target.index);
+    let picker = presetPickers.get(before);
+    if (picker && picker.filter !== look?.filter) {
+      picker.dispose();
+      picker.button.remove();
+      if (picker.filter === "color-grading") picker.reset.remove();
+      presetPickers.delete(before);
+      picker = undefined;
+    }
+    if (!target || !layer || (look?.filter !== "curves" && look?.filter !== "color-grading")) return false;
+    if (!picker) {
+      picker = createLookPicker(look.filter);
+      presetPickers.set(before, picker);
+      if (picker.filter === "color-grading") before.before(picker.reset);
+      before.before(picker.button);
+    }
+    const { at, index } = target;
+    const picked = presetPicks.get(presetKey(layer, target, look.filter));
+    const edits = lookEdits(() => target, look.filter);
+    const editable = canEditLayer(at);
+    const preview = (change?: LookChange) => {
+      presetTrial = change && { original: look, change };
+      if (change) edits.preview(change);
+      else drawStage();
+      if (index !== undefined) drawSections();
+      else if (selectedLayer() === layer) adjustmentPanel?.show(look);
+    };
+    const pick = (choice: PresetChoice | undefined, change?: LookChange) => {
+      if (selectedLayer() !== layer || !canEditLayer(at)) return;
+      if (change) edits.change(change);
+      rememberPreset(target, look.filter, choice);
+    };
+    if (picker.filter === "curves" && look.filter === "curves") {
+      picker.show({
+        value: look.curves,
+        selected: picked?.settings === formatCurves(look.curves) ? picked : undefined,
+        editable,
+        preview: (curves) => preview(curves && { curves }),
+        pick: (choice, curves) => pick(choice, curves && { curves }),
+      });
+    } else if (picker.filter === "color-grading" && look.filter === "color-grading") {
+      const settings = formatGrading(look.grading);
+      picker.show({
+        grading: look.grading,
+        selected: picked,
+        editable,
+        preview: (grading) => preview(grading && { grading }),
+        pick: (choice, grading) =>
+          pick(choice, grading && formatGrading(grading) !== settings ? { grading } : undefined),
+      });
+    }
+    return true;
   }
 
   function adjustmentSettings(target: () => LookTarget, filter: PanelLook): LookSettings {
+    const edits = lookEdits(target, filter);
     const { element, show, sample, dispose } = createAdjustmentFields(filter, {
-      ...lookEdits(target, filter),
-      gradingPresets: createGradingPresets(() => dialogsOver(deps.dialog(), group.element)),
+      preview: edits.preview,
+      change(change) {
+        edits.change(change);
+        if ("grading" in change) rememberPreset(target(), filter);
+      },
       contextMenu: deps.contextMenu,
       filmDetail: filmStage.detail,
       cancel: () => drawStage(),
@@ -8971,10 +9015,7 @@ export function createCanvasPane(
       element,
       dispose,
       show(look) {
-        const tried =
-          look.filter === "curves" && curveTrial?.original === look.curves
-            ? { ...look, curves: curveTrial.curves }
-            : look;
+        const tried = presetTrial?.original === look ? { ...look, ...presetTrial.change } : look;
         show(tried, canEditLayer(target().at));
         if (!sampler) return;
         const { width, height } = canvasSize();
@@ -10363,14 +10404,10 @@ export function createCanvasPane(
     settingsName.textContent = layer?.name ?? stripExtension(basenameOf(path ?? ""));
     const mask = currentMask();
     settingsType.textContent = !layer ? "Canvas" : mask ? "Mask" : LAYER_TYPES[layer.kind ?? "image"];
-    if (selected && !mask && layer?.kind === "adjustment" && layer.filter === "curves") {
-      settingsType.hidden = true;
-      showCurvePicker(settingsEye, { at: selected });
-    } else {
-      settingsType.hidden = false;
-      const picker = curvePickers.get(settingsEye);
-      if (picker) picker.button.hidden = true;
-    }
+    settingsType.hidden = showPresetPicker(
+      settingsEye,
+      selected && !mask && layer?.kind === "adjustment" ? { at: selected } : undefined,
+    );
     showButton.hidden = !layer || listInSight;
     // A mask's settings have a switch of their own.
     settingsEye.hidden = !layer || layer.kind === "unsupported" || !!mask || isTakenOut(layer);
@@ -11183,7 +11220,7 @@ export function createCanvasPane(
     deps.painted.loaded(file.path, file.content);
     deps.painted.use(file.path, content);
     const kept = history.opened(file.path, content);
-    if (opened) curvePicks = new Map();
+    if (opened) presetPicks = new Map();
     if (opened) origin = kept?.origin ?? { x: 0, y: 0 };
     const was = layers;
     layers = read ? [...read.layers] : [];

@@ -2,41 +2,23 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { type ColorGrading, DEFAULT_GRADING, DEFAULT_WHEEL } from "../../../src/protocol/colorGrading.ts";
 import { createGradingFields } from "../../../web/lib/canvasGrading.ts";
-import { createCommands } from "../../../web/services/commands.ts";
-import { createKeybindings } from "../../../web/services/keybindings.ts";
-import { createMenus } from "../../../web/services/menus.ts";
-import { createContextMenu } from "../../../web/view/contextMenu.ts";
 
 afterEach(() => {
   document.body.replaceChildren();
 });
 
 function setup(initial = DEFAULT_GRADING) {
-  const commands = createCommands();
-  const contextMenu = createContextMenu({
-    commands,
-    menus: createMenus(commands),
-    keybindings: createKeybindings(commands, { mac: false }),
-    context: () => ({ tab: { kind: "empty" }, pane: undefined }),
-  });
   const preview = vi.fn();
   const cancel = vi.fn();
-  const presets = [{ name: "Snow", grading: { ...DEFAULT_GRADING, temperature: -18 } }];
-  const save = vi.fn(async (grading: ColorGrading) => {
-    await Promise.resolve();
-    presets.push({ name: "Mine", grading });
-  });
   let stored = initial;
   const change = vi.fn((next: ColorGrading) => {
     stored = next;
     fields.show(next, true);
   });
   const fields = createGradingFields({
-    contextMenu,
     preview,
     change,
     cancel,
-    gradingPresets: { list: () => presets, save },
   });
   const { element } = fields;
   document.body.append(element);
@@ -50,14 +32,7 @@ function setup(initial = DEFAULT_GRADING) {
     target.getBoundingClientRect = () => new DOMRect(0, 0, 140, 140);
     return target;
   };
-  const item = (label: string) => {
-    const found = [...document.querySelectorAll<HTMLButtonElement>(".context-menu button")].find(
-      (b) => b.textContent === label,
-    );
-    if (!found) throw Error(`Missing preset ${label}`);
-    return found;
-  };
-  return { fields, button, slider, wheel, item, contextMenu, preview, cancel, change, save, saved: () => stored };
+  return { fields, button, slider, wheel, preview, cancel, change, saved: () => stored };
 }
 
 function point(target: HTMLElement, type: string, clientX = 70, clientY = 70, options: PointerEventInit = {}) {
@@ -191,50 +166,4 @@ describe("Color grading", () => {
     expect(cancel).toHaveBeenCalledTimes(3);
     expect(change).not.toHaveBeenCalled();
   });
-
-  it("restores a preset preview on close and saves only the applied grading", () => {
-    const { button, slider, item, contextMenu, change, saved, save } = setup();
-    const picker = button("Color grading preset: Neutral");
-    picker.click();
-    item("Teal & gold").dispatchEvent(new MouseEvent("mouseover", { bubbles: true }));
-    expect(slider("Hue").value).toBe("21");
-    contextMenu.close();
-    expect(slider("Hue").value).toBe("0");
-    expect(change).not.toHaveBeenCalled();
-    picker.click();
-    item("Snow").click();
-    expect(saved()).toEqual({ ...DEFAULT_GRADING, temperature: -18 });
-    picker.click();
-    item("Save preset…").click();
-    expect(save).toHaveBeenCalledWith(saved());
-    button("Reset color grading").click();
-    expect(saved()).toEqual(DEFAULT_GRADING);
-  });
-
-  it("distinguishes named presets with identical settings without writing the layer", async () => {
-    const { button, item, save, change } = setup({ ...DEFAULT_GRADING, temperature: -18 });
-    const picker = button("Color grading preset: Snow");
-    picker.click();
-    item("Save preset…").click();
-    await save.mock.results[0].value;
-    expect(picker.textContent).toBe("Mine");
-    picker.click();
-    item("Snow").click();
-    expect(picker.textContent).toBe("Snow");
-    expect(change).not.toHaveBeenCalled();
-  });
-
-  it.each([false, true])(
-    "renames a custom grading on save only while its picker is alive (disposed %s)",
-    async (dispose) => {
-      const { button, item, save, fields, change } = setup({ ...DEFAULT_GRADING, temperature: 10 });
-      const picker = button("Color grading preset: Custom");
-      picker.click();
-      item("Save preset…").click();
-      if (dispose) fields.dispose();
-      await save.mock.results[0].value;
-      expect(picker.textContent).toBe(dispose ? "Custom" : "Mine");
-      expect(change).not.toHaveBeenCalled();
-    },
-  );
 });

@@ -4,25 +4,15 @@ import {
   DEFAULT_WHEEL,
   formatGrading,
   GRADING_LIMITS,
-  GRADING_PRESETS,
   type GradingRange,
   type GradingWheel,
 } from "../../src/protocol/colorGrading.ts";
-import type { MenuItem } from "../services/menus.ts";
 import { createGradingWheel } from "./canvasGradingWheel.ts";
-import { createSettingsSection } from "./canvasSection.ts";
-import { el, iconButton, must } from "./dom.ts";
-import { createPickerButton, type PickerMenus, setPickerName, togglePickerMenu } from "./picker.ts";
+import { createSectionReset, createSettingsSection } from "./canvasSection.ts";
+import { el, must } from "./dom.ts";
 import { createSliderRow, type SliderTrack } from "./sliderRow.ts";
 
-export interface GradingPresets {
-  list(): readonly { name: string; grading: ColorGrading }[];
-  save(grading: ColorGrading): void | Promise<void>;
-}
-
 interface GradingFieldsOptions {
-  contextMenu: PickerMenus;
-  gradingPresets?: GradingPresets;
   preview(grading: ColorGrading): void;
   change(grading: ColorGrading): void;
   cancel(): void;
@@ -37,13 +27,6 @@ const names: Record<GradingRange, string> = {
   highlights: "Highlights",
 };
 
-function resetButton(name: string, reset: () => void) {
-  const button = iconButton("canvas-slider-reset", `Reset ${name}`);
-  button.append(el("span", "canvas-slider-reset-glyph"));
-  button.addEventListener("click", reset);
-  return button;
-}
-
 function section(name: string, reset: () => void, glyph?: string) {
   const element = el("section");
   const heading = el("div", "canvas-section-head");
@@ -51,7 +34,7 @@ function section(name: string, reset: () => void, glyph?: string) {
   const text = el("span", "", name);
   const icon = el("span", glyph ? "canvas-grading-glyph" : "canvas-grading-swatch");
   if (glyph) icon.style.setProperty("--glyph", glyph);
-  const button = resetButton(name.toLowerCase(), reset);
+  const button = createSectionReset(name.toLowerCase(), reset);
   title.append(icon, text);
   heading.append(title, button);
   const body = el("div", "canvas-section-body canvas-section-numbers");
@@ -60,12 +43,10 @@ function section(name: string, reset: () => void, glyph?: string) {
 }
 
 export function createGradingFields(options: GradingFieldsOptions) {
-  const { contextMenu, gradingPresets } = options;
   const element = el("div", "canvas-sliders canvas-grading");
   let stored = DEFAULT_GRADING;
   let editable = false;
   let active: GradingRange = "midtones";
-  let disposed = false;
 
   function cancel() {
     paint(stored);
@@ -83,58 +64,6 @@ export function createGradingFields(options: GradingFieldsOptions) {
     if (formatGrading(grading) === formatGrading(stored)) return cancel();
     options.change(grading);
   }
-
-  const presetBar = el("div", "canvas-grading-presets");
-  const picker = createPickerButton("form-input settings-select");
-  const reset = resetButton("color grading", () => commit(DEFAULT_GRADING));
-  presetBar.append(picker, reset);
-  const presets = () => [...GRADING_PRESETS, ...(gradingPresets?.list() ?? [])];
-  let preferred: string | undefined;
-  function selected(list: ReturnType<typeof presets>) {
-    const key = formatGrading(stored);
-    const matches = list.filter(({ grading }) => formatGrading(grading) === key);
-    return matches.find(({ name }) => name === preferred)?.name ?? matches[0]?.name;
-  }
-  function showPreset() {
-    const name = selected(presets()) ?? "Custom";
-    setPickerName(picker, name);
-    picker.ariaLabel = `Color grading preset: ${name}`;
-  }
-  picker.addEventListener("click", () => {
-    const list = presets();
-    const selectedName = selected(list);
-    togglePickerMenu(contextMenu, picker, {
-      ariaLabel: "Color grading presets",
-      items() {
-        const items: MenuItem[] = list.map(({ name, grading }, index) => ({
-          label: name,
-          group: index < GRADING_PRESETS.length ? "built-in" : "saved",
-          checked: () => name === selectedName,
-          preview: { show: () => preview(grading), end: cancel },
-          run() {
-            preferred = name;
-            if (formatGrading(stored) === formatGrading(grading)) showPreset();
-            else commit(grading);
-          },
-        }));
-        if (gradingPresets) {
-          items.push({
-            label: "Save preset…",
-            group: "save",
-            async run() {
-              await gradingPresets.save(stored);
-              if (disposed) return;
-              const names = new Set(list.map(({ name }) => name));
-              const added = gradingPresets.list().find(({ name }) => !names.has(name));
-              if (added) preferred = added.name;
-              showPreset();
-            },
-          });
-        }
-        return items;
-      },
-    });
-  });
 
   const grid = el("div", "canvas-grading-grid");
   const wheels = (["midtones", "global", "shadows", "highlights"] as const).map((range) => {
@@ -159,13 +88,13 @@ export function createGradingFields(options: GradingFieldsOptions) {
     () => commit({ ...stored, blending: DEFAULT_GRADING.blending, balance: DEFAULT_GRADING.balance }),
     "var(--icon-levels)",
   );
-  const toneReset = resetButton("color & tone", () => {
+  const toneReset = createSectionReset("color & tone", () => {
     const { shadows, midtones, highlights, global, blending, balance } = stored;
     commit({ ...DEFAULT_GRADING, shadows, midtones, highlights, global, blending, balance });
   });
   const tone = { ...createSettingsSection("Color & tone", [toneReset]), button: toneReset };
   tone.body.classList.add("canvas-section-numbers");
-  element.append(presetBar, grid, fine.element, ranges.element, tone.element);
+  element.append(grid, fine.element, ranges.element, tone.element);
 
   const fields: Array<{ show(grade: ColorGrading, skip?: Field): void }> = [];
   function field(
@@ -256,14 +185,9 @@ export function createGradingFields(options: GradingFieldsOptions) {
       for (const { wheel } of wheels) wheel.cancel();
       stored = grade;
       editable = enabled;
-      picker.disabled = !editable;
-      showPreset();
-      reset.disabled = !editable || formatGrading(stored) === formatGrading(DEFAULT_GRADING);
       paint(grade);
     },
     dispose() {
-      disposed = true;
-      if (contextMenu.isOpen(picker)) contextMenu.close();
       for (const { wheel } of wheels) wheel.dispose();
     },
   };

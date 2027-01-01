@@ -22,7 +22,7 @@ function picker(list: CurvePresetsResponse = presets) {
     announce: vi.fn(),
     dialog: () => ({ confirm, prompt }),
   });
-  const target = { editable: true, curves: {}, preview: vi.fn(), pick: vi.fn() };
+  const target = { editable: true, value: {}, preview: vi.fn(), pick: vi.fn() };
   document.body.append(button);
   show(target);
   return { button, show, target, menus, confirm, prompt };
@@ -90,7 +90,7 @@ describe("Curves preset picker", () => {
   it("drops a late response when another curve takes the field and disables the picker for locked layers", async () => {
     const { button, menus, show, target } = picker();
     button.click();
-    show({ ...target, curves: {} });
+    show({ ...target, value: {} });
     await Promise.resolve();
     expect(menus.opened).toHaveLength(0);
     show({ ...target, editable: false });

@@ -3684,6 +3684,8 @@ test("previews a Color grading range, keeps one wheel drag as one edit and reope
   await page.locator(".context-menu .has-submenu", { hasText: "Adjustment" }).hover();
   await page.getByRole("menuitem", { name: "Color grading", exact: true }).click();
   const fields = page.locator("#inspector-controls .canvas-grading");
+  const picker = page.locator(".canvas-layer-settings-head").getByRole("button", { name: /^Color grading presets/ });
+  await expect(picker).toHaveAccessibleName("Color grading presets: Custom");
   const wheel = fields.getByRole("button", { name: "Midtones color wheel" });
   const strength = fields.getByRole("textbox", { name: "Tint strength" });
   const box = page.locator(".editor-canvas .canvas-box");
@@ -3737,9 +3739,14 @@ test("previews a Color grading range, keeps one wheel drag as one edit and reope
   expect(await seen()).toEqual(color);
   expect(await text()).toBe(saved);
 
-  const picker = fields.getByRole("button", { name: /Color grading preset/ });
   await picker.click();
-  await page.getByRole("menuitem", { name: "Save preset…" }).click();
+  const custom = page.getByRole("menuitemradio", { name: "Custom", exact: true });
+  await expect(custom).toBeChecked();
+  await page
+    .locator(".context-menu-pair")
+    .filter({ has: custom })
+    .getByRole("menuitem", { name: "Save preset…" })
+    .click();
   const dialog = page.getByRole("dialog", { name: "Save Color grading preset" });
   await dialog.getByRole("textbox").fill("Golden hour");
   await dialog.getByRole("button", { name: "Save", exact: true }).click();
@@ -3765,6 +3772,59 @@ test("previews a Color grading range, keeps one wheel drag as one edit and reope
   await page.getByRole("menuitem", { name: "Lock", exact: true }).click();
   await expect(wheel).toBeDisabled();
   await expect(picker).toBeDisabled();
+});
+
+test("previews a Color grading preset on an image, restores its name on undo and resets it while folded", async ({
+  page,
+  request,
+}) => {
+  const { root, canvasPath } = await made(request);
+  await page.goto("/");
+  await noteTabs(page);
+  await inEditor(page, canvasPath);
+  const rows = await canvasPanels(page);
+  await rows.locator(".canvas-layer-name", { hasText: "Side" }).click({ button: "right" });
+  await page.locator(".context-menu .has-submenu", { hasText: "Add Adjustment" }).hover();
+  await page.getByRole("menuitem", { name: "Color grading", exact: true }).click();
+  const text = fileText(root, canvasPath);
+  const neutral = 'data-adjust="color-grading(neutral)"';
+  await expect.poll(text).toContain(neutral);
+  const section = page.locator("#inspector-controls").getByRole("group", { name: "Color grading", exact: true });
+  const head = section.locator(".canvas-part-head");
+  const picker = head.getByRole("button", { name: /^Color grading presets/ });
+  const strength = section.getByRole("textbox", { name: "Tint strength" });
+  const box = page.locator(".editor-canvas .canvas-box");
+  const blueInRed = async () => (await sample(await box.screenshot()))[0][2];
+  await picker.press("ArrowDown");
+  const blue = page.getByRole("menuitemradio", { name: "Blue hour" });
+  await blue.hover();
+  await expect(strength).toHaveValue("50%");
+  await expect.poll(blueInRed).toBeGreaterThan(25);
+  expect(await text()).toContain(neutral);
+  await page.keyboard.press("Escape");
+  await expect(strength).toHaveValue("0%");
+  await expect.poll(blueInRed).toBeLessThan(5);
+
+  await picker.click();
+  await blue.click();
+  await expect.poll(text).toContain("midtones(219 50 100 4)");
+  await expect(picker).toHaveText("Blue hour");
+  await strength.press("ArrowDown");
+  await expect.poll(text).toContain("midtones(219 49 100 4)");
+  await expect(picker).toHaveText("Custom");
+  await picker.press("ControlOrMeta+z");
+  await expect(picker).toHaveText("Blue hour");
+  await expect(strength).toHaveValue("50%");
+
+  await head.getByRole("button", { name: "Color grading", exact: true }).click();
+  await expect(strength).toBeHidden();
+  await head.getByRole("button", { name: "Reset color grading" }).click();
+  await expect.poll(text).toContain(neutral);
+  await expect(picker).toHaveText("Custom");
+  await expect(strength).toBeHidden();
+  await page.keyboard.press("ControlOrMeta+z");
+  await expect(picker).toHaveText("Blue hour");
+  await expect.poll(text).toContain("midtones(219 50 100 4)");
 });
 
 test("previews Film on an image, keeps its grain edits across formats and draws the halo in all three pictures", async ({
@@ -6148,7 +6208,7 @@ test("previews a Curves preset, undoes one pick and reuses a personal curve on a
   await page.getByRole("menuitemradio", { name: folder }).click();
   await expect.poll(text).toContain(`data-adjust="curves(${personal})"`);
   await expect(attached).toHaveAccessibleName(`Curves presets: ${folder}`);
-  await expect(page.locator(".canvas-part-head > .canvas-curve-preset + .canvas-layer-eye")).toBeVisible();
+  await expect(page.locator(".canvas-part-head > .canvas-adjustment-preset + .canvas-layer-eye")).toBeVisible();
   await page.locator(".canvas-part-head .canvas-section-toggle").press("Shift+F10");
   await expect(page.getByRole("menuitem", { name: "Delete", exact: true })).toBeVisible();
   await page.keyboard.press("Enter");

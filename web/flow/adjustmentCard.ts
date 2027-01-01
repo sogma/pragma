@@ -9,6 +9,7 @@ import {
   lutPathOf,
 } from "../../src/protocol/adjustmentNodes.ts";
 import { type AdjustmentLayerLook, adjustValue, lookFilter } from "../../src/protocol/canvasFile.ts";
+import { formatGrading } from "../../src/protocol/colorGrading.ts";
 import { isBuiltInLook } from "../../src/protocol/looks.ts";
 import { adjustMedia, throughLutFile } from "../../src/protocol/mediaSteps.ts";
 import { fileMedia, isMediaStep, type Media } from "../../src/protocol/mediaValue.ts";
@@ -20,8 +21,9 @@ import {
   createAdjustmentFields,
   type LookChange,
 } from "../lib/adjustmentFields.ts";
-import type { GradingPresets } from "../lib/canvasGrading.ts";
+import type { PresetChoice } from "../lib/adjustmentPresetPicker.ts";
 import { el } from "../lib/dom.ts";
+import { createGradingPresetPicker, type GradingPresets } from "../lib/gradingPresetPicker.ts";
 import { samplePixels } from "../lib/lutStage.ts";
 import type { PickerMenus } from "../lib/picker.ts";
 import { createLutPicker } from "../services/lutPicker.ts";
@@ -30,6 +32,7 @@ import { livePicture } from "./livePictures.ts";
 import type { LutFilePicker, PickerDeps } from "./pickers.ts";
 
 export interface AdjustmentCardDeps {
+  title: HTMLElement;
   contextMenu: PickerMenus;
   gradingPresets: GradingPresets;
   previewResult: PickerDeps["previewResult"];
@@ -57,6 +60,7 @@ export function createAdjustmentCard(
   let file: Media | undefined;
 
   const wrap = el("div", "flow-adjustment");
+  const card = () => wrap.closest<HTMLElement>(".flow-node") ?? wrap;
   const shown = createCardMedia({ preview: cardPreview(node, deps.previewResult) });
   const settings = el("div", "canvas-layer-settings-body adjustment nodrag");
   wrap.append(settings, shown.el, shown.problem);
@@ -121,6 +125,15 @@ export function createAdjustmentCard(
   let show = () => {};
   let fields: AdjustmentFields | undefined;
   let chip: LutFilePicker | undefined;
+  const presets =
+    look?.filter === "color-grading"
+      ? createGradingPresetPicker({ menus: deps.contextMenu, presets: deps.gradingPresets, clearOf: card })
+      : undefined;
+  if (presets) {
+    const controls = el("div", "flow-node-presets nodrag");
+    controls.append(presets.reset, presets.button);
+    deps.title.append(controls);
+  }
   if (filter === "lut") {
     const files = deps.lutFile((read) => {
       file = read;
@@ -139,7 +152,7 @@ export function createAdjustmentCard(
         return files.missing();
       },
       get clearOf() {
-        return wrap.closest<HTMLElement>(".flow-node") ?? wrap;
+        return card();
       },
       written: (row) => row.path,
       preview: (lut) => attempt(lut === "" || isBuiltInLook(lut) ? changed({ lut }) : files.pointed(lut)),
@@ -157,15 +170,36 @@ export function createAdjustmentCard(
     chip = files;
     settings.append(files.chip, canvasField("LUT", picker.element));
   } else if (look) {
+    let selected: PresetChoice | null | undefined;
     const panel = createAdjustmentFields(filter, {
       contextMenu: deps.contextMenu,
-      gradingPresets: deps.gradingPresets,
       preview: (change) => attempt(changed(change)),
-      change: keep,
+      change(change) {
+        selected = null;
+        keep(change);
+      },
       cancel: () => attempt(undefined),
     });
     show = () => {
-      if (look) panel.show(look, deps.editable);
+      if (!look) return;
+      panel.show(look, deps.editable);
+      if (look.filter !== "color-grading") return;
+      const stored = look;
+      presets?.show({
+        grading: stored.grading,
+        selected,
+        editable: deps.editable,
+        preview(grading) {
+          const next = grading && { ...stored, grading };
+          panel.show(next ?? stored, deps.editable);
+          attempt(next);
+        },
+        pick(choice, grading) {
+          selected = choice ?? null;
+          if (grading && formatGrading(grading) !== formatGrading(stored.grading)) keep({ grading });
+          else show();
+        },
+      });
     };
     fields = panel;
     settings.append(panel.element);
@@ -219,6 +253,7 @@ export function createAdjustmentCard(
     media: shown,
     sampled: sampled?.el,
     dispose() {
+      presets?.dispose();
       shown.dispose();
       sizes?.disconnect();
       fields?.dispose?.();

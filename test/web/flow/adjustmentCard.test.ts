@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { AdjustmentLayerLook } from "../../../src/protocol/canvasFile.ts";
-import { DEFAULT_GRADING, DEFAULT_WHEEL } from "../../../src/protocol/colorGrading.ts";
+import { DEFAULT_GRADING, DEFAULT_WHEEL, formatGrading, GRADING_PRESETS } from "../../../src/protocol/colorGrading.ts";
 import type { PortValue } from "../../../src/protocol/flowExecutors.ts";
 import { adjustMedia, throughLutFile } from "../../../src/protocol/mediaSteps.ts";
 import { fileMedia, type Media } from "../../../src/protocol/mediaValue.ts";
@@ -163,6 +163,59 @@ describe("an adjustment card's picture", () => {
     expect(cards.refreshes(first.id)).toBe(true);
   });
 
+  it("tries a header preset across the chain, keeping only a changed grade on the node", ({ onTestFinished }) => {
+    const grade = node("colorGrading");
+    const proof = node("grayscale");
+    const { card, deps, shows, results, opened } = chain(grade, proof);
+    results(PHOTO, PHOTO, adjustMedia(PHOTO, gray(100)));
+    const panel = card(grade.id);
+    document.body.append(panel);
+    onTestFinished(() => panel.remove());
+    const picker = panel.querySelector<HTMLButtonElement>(
+      '.flow-node-title [aria-label="Color grading presets: Custom"]',
+    );
+    expect.assert(picker);
+    expect(picker.closest(".nodrag")).not.toBeNull();
+    const choice = (name: string) => {
+      picker.click();
+      const row = opened.at(-1)?.items?.find((item) => item.label === name);
+      expect.assert(row);
+      return row;
+    };
+    const amber = choice("Amber");
+    expect(opened.at(-1)?.clearOf).toBe(panel);
+    const preset = GRADING_PRESETS.find(({ name }) => name === "Amber");
+    expect.assert(preset);
+    const graded = adjustMedia(PHOTO, { filter: "color-grading", grading: preset.grading });
+    amber.preview?.show();
+    expect(slider(panel, "Hue").value).toBe(String(preset.grading.midtones.hue));
+    expect([shows(grade.id), shows(proof.id)]).toEqual([graded.id, adjustMedia(graded, gray(100)).id]);
+    amber.preview?.end();
+    expect(slider(panel, "Hue").value).toBe("0");
+    expect([shows(grade.id), shows(proof.id)]).toEqual([PHOTO.id, adjustMedia(PHOTO, gray(100)).id]);
+    expect(grade.config).toEqual({});
+    expect(deps.persistGraph).not.toHaveBeenCalled();
+    void amber.run?.({} as never, undefined);
+    expect(picker.textContent).toBe("Amber");
+    expect(grade.config).toEqual({ adjust: `color-grading(${formatGrading(preset.grading)})` });
+    void choice("Custom").run?.({} as never, undefined);
+    expect(picker.textContent).toBe("Custom");
+    expect(shows(grade.id)).toBe(graded.id);
+    void choice("Amber").run?.({} as never, undefined);
+    expect(picker.textContent).toBe("Amber");
+    expect(deps.persistGraph).toHaveBeenCalledOnce();
+    drag(panel, "Tint", 5);
+    release(panel, "Tint");
+    expect(picker.textContent).toBe("Custom");
+    const reset = panel.querySelector<HTMLButtonElement>('.flow-node-title [aria-label="Reset color grading"]');
+    expect.assert(reset);
+    reset.focus();
+    reset.click();
+    expect(document.activeElement).toBe(picker);
+    expect(grade.config).toEqual({ adjust: "color-grading(neutral)" });
+    expect(deps.persistGraph).toHaveBeenCalledTimes(3);
+  });
+
   it("previews a tonal range on the incoming picture without passing the mask down the chain", () => {
     const grade = node("colorGrading");
     const proof = node("grayscale");
@@ -318,7 +371,7 @@ describe("an adjustment card's settings", () => {
     expect(lut.querySelector<HTMLButtonElement>(".canvas-lut-picker")?.disabled).toBe(true);
     const grade = made.cards.build(node("colorGrading"));
     expect(grade.querySelector<HTMLButtonElement>('[aria-label="Midtones color wheel"]')?.disabled).toBe(true);
-    expect(grade.querySelector<HTMLButtonElement>('[aria-label="Color grading preset: Neutral"]')?.disabled).toBe(true);
+    expect(grade.querySelector<HTMLButtonElement>('[aria-label="Color grading presets: Custom"]')?.disabled).toBe(true);
     expect(slider(grade, "Midtone detail").disabled).toBe(true);
   });
 });

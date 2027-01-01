@@ -19,7 +19,7 @@ import { SOLID_COLOR, VIGNETTE } from "../../src/protocol/newLook.ts";
 import { plainVignette, type Vignette } from "../../src/protocol/vignette.ts";
 import { createCurvesEditor } from "./canvasCurves.ts";
 import { createFilmFields } from "./canvasFilmFields.ts";
-import { createGradingFields, type GradingPresets } from "./canvasGrading.ts";
+import { createGradingFields } from "./canvasGrading.ts";
 import { adjustmentOf, type LookKind, SLIDERS } from "./canvasLayerFields.ts";
 import { createLevelsEditor } from "./canvasLevels.ts";
 import { createMixerEditor } from "./canvasMixer.ts";
@@ -47,7 +47,6 @@ export interface AdjustmentFieldsOptions {
   contextMenu: PickerMenus;
   /** Part of the picture at full size, shown among Film's settings. */
   filmDetail?: HTMLElement;
-  gradingPresets?: GradingPresets;
   preview(change: LookChange): void;
   change(change: LookChange): void;
   /** A preview ended with nothing kept. */
@@ -72,12 +71,10 @@ export function canvasField(label: string, control: HTMLElement): HTMLElement {
 /** The settings of every adjustment but a LUT, which is picked from a list. */
 export function createAdjustmentFields(
   filter: Exclude<LookKind, "lut">,
-  { contextMenu, filmDetail, gradingPresets, preview, change, cancel }: AdjustmentFieldsOptions,
+  { contextMenu, filmDetail, preview, change, cancel }: AdjustmentFieldsOptions,
 ): AdjustmentFields {
   if (filter === "color-grading") {
     const fields = createGradingFields({
-      contextMenu,
-      gradingPresets,
       preview: (grading) => preview({ grading }),
       change: (grading) => change({ grading }),
       cancel,
