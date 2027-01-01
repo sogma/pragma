@@ -144,36 +144,41 @@ describe("git trust gate", () => {
     return { remote, space };
   }
 
-  function behindSpace(files = ["b.md"]) {
+  function behindSpace() {
     const { remote, space } = cloneSpace();
     git(space, "commit", "-q", "--allow-empty", "-m", "init");
     git(space, "push", "-q", "-u", "origin", "main");
     const elsewhere = path.join(root, "elsewhere");
     git(root, "clone", "-q", remote, elsewhere);
-    for (const file of files) writeFileSync(path.join(elsewhere, file), "there\n");
+    writeFileSync(path.join(elsewhere, "b.md"), "there\n");
     git(elsewhere, "add", ".");
     git(elsewhere, "commit", "-qm", "from elsewhere");
     git(elsewhere, "push", "-q");
-    return { space, elsewhere };
+    return space;
   }
 
-  it("reads against the refs already fetched when told not to fetch", async () => {
-    const { space } = behindSpace();
+  it("reads the last fetched refs, then reports the new file on pull", async () => {
+    const space = behindSpace();
     expect(await getGitStatus(space, { fetch: false })).toMatchObject({ behind: 0 });
     expect(await getGitStatus(space)).toMatchObject({ behind: 1 });
+    expect(await gitPull(space)).toEqual({ changedPaths: ["b.md"], deletedPaths: [] });
+    expect(existsSync(path.join(space, "b.md"))).toBe(true);
   });
 
-  it("pulls new files and syncs an edit, an addition and a deletion together", async () => {
-    const { space, elsewhere } = behindSpace(["a.md", "b.md"]);
-    const { changedPaths, deletedPaths } = await gitPull(space);
-    expect(changedPaths.sort()).toEqual(["a.md", "b.md"]);
-    expect(deletedPaths).toEqual([]);
+  it("syncs an edit, an addition and a deletion together", async () => {
+    const { remote, space } = cloneSpace();
+    writeFileSync(path.join(space, "a.md"), "old");
+    writeFileSync(path.join(space, "b.md"), "there");
+    await commitAll(space, "init");
+    git(space, "push", "-q", "-u", "origin", "main");
+
     rmSync(path.join(space, "a.md"));
     writeFileSync(path.join(space, "b.md"), "changed");
     writeFileSync(path.join(space, "c.md"), "here");
     const { status } = await syncAll(space);
 
-    git(elsewhere, "pull", "-q", "--no-rebase");
+    const elsewhere = path.join(root, "elsewhere");
+    git(root, "clone", "-q", remote, elsewhere);
     expect(existsSync(path.join(elsewhere, "a.md"))).toBe(false);
     expect(readFileSync(path.join(elsewhere, "b.md"), "utf8")).toBe("changed");
     expect(readFileSync(path.join(elsewhere, "c.md"), "utf8")).toBe("here");
@@ -189,7 +194,7 @@ describe("git trust gate", () => {
 
   // A trusted space with a commit of its own while its remote gained another.
   function divergedSpace(): string {
-    const { space } = behindSpace();
+    const space = behindSpace();
     writeFileSync(path.join(space, "c.md"), "here\n");
     git(space, "add", ".");
     git(space, "commit", "-qm", "from here");
