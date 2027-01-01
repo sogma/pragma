@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { describe, expect, it, vi } from "vitest";
+import { describe, expect, it, onTestFinished, vi } from "vitest";
 import { createSliderRow, type SliderRowOptions } from "../../../web/lib/sliderRow.ts";
 
 function setup(options: Partial<SliderRowOptions> = {}) {
@@ -15,6 +15,16 @@ function setup(options: Partial<SliderRowOptions> = {}) {
     press("Enter");
   };
   return { row, typed, slider, preview, change, cancel, press, type };
+}
+
+function dragLabel(element: HTMLElement) {
+  document.body.append(element);
+  onTestFinished(() => element.remove());
+  const mark = element.querySelector<HTMLElement>(".field-mark");
+  if (!mark) throw new Error("Missing drag label");
+  const pointer = (type: string, clientX: number) =>
+    mark.dispatchEvent(new PointerEvent(type, { pointerId: 1, pointerType: "mouse", clientX }));
+  return { mark, pointer };
 }
 
 describe("a slider row", () => {
@@ -49,12 +59,8 @@ describe("a slider row", () => {
 
   it("drags only the label relatively and restores the fill on cancel", () => {
     const { row, typed, slider, preview, change, cancel } = setup({ filled: true, min: -100, max: 100 });
-    document.body.append(row.element);
+    const { pointer } = dragLabel(row.element);
     row.show(0);
-    const mark = row.element.querySelector<HTMLElement>(".field-mark");
-    if (!mark) throw new Error("Missing drag label");
-    const pointer = (type: string, clientX: number) =>
-      mark.dispatchEvent(new PointerEvent(type, { pointerId: 1, clientX, button: 0 }));
     const amount = () => row.element.style.getPropertyValue("--amount");
     expect(amount()).toBe("0.5");
     pointer("pointerdown", 12);
@@ -79,7 +85,46 @@ describe("a slider row", () => {
     pointer("pointermove", 12);
     pointer("pointerup", 12);
     expect(change).toHaveBeenCalledTimes(2);
-    row.element.remove();
+  });
+
+  it("hides the cursor without locking the pointer and drops a label drag on Escape or blur", () => {
+    const { row, slider, change, cancel } = setup({ filled: true });
+    row.show(0);
+    const { mark, pointer } = dragLabel(row.element);
+    const request = vi.fn(() => Promise.resolve());
+    mark.requestPointerLock = request;
+    const hidden = () => document.documentElement.classList.contains("dragging-slider-label");
+    for (const event of [new KeyboardEvent("keydown", { key: "Escape" }), new Event("blur")]) {
+      pointer("pointerdown", 10);
+      pointer("pointermove", 12);
+      expect(hidden()).toBe(false);
+      pointer("pointermove", 26);
+      expect(hidden()).toBe(true);
+      expect(slider.value).toBe("8");
+      window.dispatchEvent(event);
+      pointer("pointerup", 26);
+      expect(hidden()).toBe(false);
+      expect(slider.value).toBe("0");
+    }
+    expect(cancel).toHaveBeenCalledTimes(2);
+    expect(change).not.toHaveBeenCalled();
+    expect(request).not.toHaveBeenCalled();
+  });
+
+  it("reverses one step from either limit even after dragging the label well past it", () => {
+    const { row, slider, change } = setup({ filled: true, min: -0.25, max: 0.25, step: 0.001, unit: "" });
+    const { pointer } = dragLabel(row.element);
+    row.show(0.245);
+    pointer("pointerdown", 1200);
+    pointer("pointermove", 1240);
+    expect(slider.value).toBe("0.25");
+    pointer("pointermove", 1238);
+    expect(slider.value).toBe("0.249");
+    pointer("pointermove", 200);
+    expect(slider.value).toBe("-0.25");
+    pointer("pointermove", 202);
+    pointer("pointerup", 202);
+    expect(change).toHaveBeenCalledExactlyOnceWith(-0.249);
   });
 
   it("keeps whole numbers by default", () => {

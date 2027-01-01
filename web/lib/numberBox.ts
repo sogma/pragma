@@ -206,6 +206,7 @@ export function createNumberBox(options: NumberBoxOptions): NumberBox {
   }
 
   const mark = createFieldMark(label, options.mark, {
+    slider: options.filled ? options : undefined,
     start() {
       if (input.disabled) return;
       // Finish any typed edit before the drag previews. Focus stays in the
@@ -216,6 +217,7 @@ export function createNumberBox(options: NumberBoxOptions): NumberBox {
     move(from, steps) {
       const next = round(options.drag?.(from, steps) ?? from + steps * step);
       if (next !== read() || !pending) preview(next);
+      return next;
     },
     end: (kept) => (kept ? apply() : drop()),
     click() {

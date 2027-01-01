@@ -135,6 +135,7 @@ export function createSliderRow(options: SliderRowOptions): SliderRow {
   function draggableLabel(): HTMLSpanElement {
     let drawn: number;
     return createFieldMark(label, glyph ? { glyph } : { letter: label }, {
+      slider: { min, max },
       start() {
         if (slider.disabled) return;
         slider.focus({ preventScroll: true });
@@ -145,6 +146,7 @@ export function createSliderRow(options: SliderRowOptions): SliderRow {
         slider.value = String(placeOf(drawn));
         display(drawn);
         options.preview(drawn);
+        return drawn;
       },
       end: (kept) => apply(kept ? drawn : undefined),
       click() {

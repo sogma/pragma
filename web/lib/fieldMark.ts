@@ -13,10 +13,12 @@ const DRAG_SLOP = 3;
 export type FieldMarkShape = { letter: string } | { glyph: string };
 
 export interface FieldMarkDrag {
+  /** A filled slider's value limits, which can extend past its visible track. */
+  slider?: { min: number; max: number };
   /** The number a drag starts from; undefined refuses the drag. */
   start(): number | undefined;
-  /** The pointer has travelled this many steps from where it was pressed. */
-  move(from: number, steps: number): void;
+  /** Preview the drag and return the value shown after applying its limits. */
+  move(from: number, steps: number): number;
   /** The drag ended: kept on release, dropped when the pointer was lost. */
   end(kept: boolean): void;
   /** A press that didn't move. */
@@ -36,41 +38,78 @@ export function createFieldMark(label: string, shape: FieldMarkShape, drag: Fiel
     mark.append(glyph);
   }
 
+  // Chrome can send a double click after two quick drags from the same spot.
+  // Only reset a slider when neither press was a drag.
+  let lastWasDrag = false;
+  let allowReset = true;
   mark.addEventListener("pointerdown", (event) => {
     if (event.button !== 0) return;
-    const from = drag.start();
-    if (from === undefined) return;
+    const start = drag.start();
+    if (start === undefined) return;
     event.preventDefault();
-    mark.setPointerCapture?.(event.pointerId);
-    let moved = false;
-    // The resize cursor's hold (panel-resize.css), so the cursor stays put
-    // while the pointer runs past the label.
+    const { pointerId } = event;
+    mark.setPointerCapture?.(pointerId);
+    const events = new AbortController();
+    const { signal } = events;
+    // Hide through CSS only. Pointer lock can report the browser recentering
+    // the mouse as a large drag near the edge of the screen.
+    const { slider } = drag;
+    const cursor = slider ? "dragging-slider-label" : "resizing-ew";
     const root = document.documentElement;
+    let from = start;
+    let originX = event.clientX;
+    let moved = false;
+    const finish = (keep: boolean) => {
+      events.abort();
+      if (mark.hasPointerCapture?.(pointerId)) mark.releasePointerCapture(pointerId);
+      if (slider) {
+        allowReset = !moved && !lastWasDrag;
+        lastWasDrag = moved;
+      }
+      if (moved) {
+        root.classList.remove(cursor);
+        drag.end(keep);
+      } else if (keep) drag.click();
+    };
+    const cancel = () => finish(false);
     const move = (at: PointerEvent) => {
-      const travel = at.clientX - event.clientX;
-      if (!moved && Math.abs(travel) < DRAG_SLOP) return;
-      if (!moved) root.classList.add("resizing-ew");
-      moved = true;
-      drag.move(from, Math.round(travel / DRAG_STEP) * (at.shiftKey ? 10 : 1));
+      if (at.pointerId !== pointerId) return;
+      const travel = at.clientX - originX;
+      if (!moved) {
+        if (Math.abs(travel) < DRAG_SLOP) return;
+        moved = true;
+        root.classList.add(cursor);
+      }
+      const value = drag.move(from, Math.round(travel / DRAG_STEP) * (at.shiftKey ? 10 : 1));
+      // Discard travel past a limit so the first step back moves the slider.
+      if (slider && ((travel < 0 && value <= slider.min) || (travel > 0 && value >= slider.max))) {
+        from = value;
+        originX = at.clientX;
+      }
     };
     const end = (at: PointerEvent) => {
-      if (at.pointerId !== event.pointerId) return;
-      mark.removeEventListener("pointermove", move);
-      mark.removeEventListener("pointerup", end);
-      mark.removeEventListener("pointercancel", end);
-      document.removeEventListener("lostpointercapture", end, true);
-      root.classList.remove("resizing-ew");
-      if (moved) drag.end(at.type === "pointerup");
-      else if (at.type === "pointerup") drag.click();
+      if (at.pointerId !== pointerId) return;
+      finish(at.type === "pointerup");
     };
-    mark.addEventListener("pointermove", move);
-    mark.addEventListener("pointerup", end);
-    mark.addEventListener("pointercancel", end);
-    // If Escape removes a popover during a drag, the document receives
-    // the lost capture and must release the resize cursor.
-    document.addEventListener("lostpointercapture", end, true);
+    mark.addEventListener("pointermove", move, { signal });
+    mark.addEventListener("pointerup", end, { signal });
+    mark.addEventListener("pointercancel", end, { signal });
+    document.addEventListener("lostpointercapture", end, { capture: true, signal });
+    window.addEventListener("blur", cancel, { signal });
+    window.addEventListener(
+      "keydown",
+      (key) => {
+        if (key.key !== "Escape" || !moved) return;
+        key.preventDefault();
+        key.stopPropagation();
+        cancel();
+      },
+      { capture: true, signal },
+    );
   });
-  mark.addEventListener("dblclick", () => drag.reset?.());
+  mark.addEventListener("dblclick", () => {
+    if (allowReset) drag.reset?.();
+  });
 
   return mark;
 }

@@ -78,11 +78,16 @@ describe("the Selection brush", () => {
     expect(preview).toHaveBeenLastCalledWith({ ...kept, size: 49 });
     expect(setting.get()).toEqual(kept);
     mark.dispatchEvent(new PointerEvent("pointerup", { pointerId: 1 }));
-    panel.element.remove();
+    mark.dispatchEvent(new MouseEvent("dblclick"));
     expect(setting.get()).toEqual({ ...kept, size: 49 });
     expect(preview).toHaveBeenLastCalledWith(undefined);
+    for (let i = 0; i < 2; i++) {
+      mark.dispatchEvent(new PointerEvent("pointerdown", { pointerId: 1, clientX: 10 }));
+      mark.dispatchEvent(new PointerEvent("pointerup", { pointerId: 1, clientX: 10 }));
+    }
     mark.dispatchEvent(new MouseEvent("dblclick"));
     expect(setting.get()).toEqual(kept);
+    panel.element.remove();
     panel.dispose();
   });
 

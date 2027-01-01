@@ -15,9 +15,15 @@ html.resizing-ns * {
   cursor: ns-resize !important;
 }
 
+html:is(.dragging-slider-label, .dragging-grading-wheel),
+html:is(.dragging-slider-label, .dragging-grading-wheel) * {
+  /* biome-ignore lint/complexity/noImportantStyles: keep the cursor hidden over other controls during a captured drag. */
+  cursor: none !important;
+}
+
 /* A drag can outrun its handle. Mouse moves and releases inside a frame
    never reach the document tracking the drag. */
-html:is(.resizing-ew, .resizing-ns) iframe {
+html:is(.resizing-ew, .resizing-ns, .dragging-slider-label) iframe {
   pointer-events: none;
 }
 

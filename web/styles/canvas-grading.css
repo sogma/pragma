@@ -132,12 +132,6 @@
   background: var(--slider-knob-bg);
 }
 
-html.dragging-grading-wheel,
-html.dragging-grading-wheel * {
-  /* biome-ignore lint/complexity/noImportantStyles: keep the cursor hidden over other controls during a captured drag. */
-  cursor: none !important;
-}
-
 .canvas-grading-title {
   display: flex;
   align-items: center;

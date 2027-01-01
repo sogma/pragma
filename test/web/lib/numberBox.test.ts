@@ -234,13 +234,26 @@ describe("createNumberBox", () => {
     expect(actions.preview).toHaveBeenLastCalledWith(161);
   });
 
+  it("reverses at the number's limit even when the filled track ends earlier", () => {
+    const { mark, input, actions } = box({ filled: true, range: { min: 1, max: 100 }, max: 250, value: 95 });
+    pointer(mark, "pointerdown", 10);
+    pointer(mark, "pointermove", 30);
+    expect(input.value).toBe("105");
+    pointer(mark, "pointermove", 360);
+    expect(input.value).toBe("250");
+    pointer(mark, "pointermove", 358);
+    pointer(mark, "pointerup", 358);
+    expect(actions.change).toHaveBeenCalledExactlyOnceWith(249);
+  });
+
   it("releases the drag cursor when the field disappears before pointerup", () => {
     const { field, mark, actions } = box({ filled: true });
     pointer(mark, "pointerdown", 100);
     pointer(mark, "pointermove", 120);
+    expect(document.documentElement.classList.contains("dragging-slider-label")).toBe(true);
     field.element.remove();
     document.dispatchEvent(new PointerEvent("lostpointercapture", { pointerId: 1 }));
-    expect(document.documentElement.classList.contains("resizing-ew")).toBe(false);
+    expect(document.documentElement.classList.contains("dragging-slider-label")).toBe(false);
     expect(actions.cancel).toHaveBeenCalledOnce();
     expect(actions.change).not.toHaveBeenCalled();
   });
@@ -263,10 +276,13 @@ describe("createNumberBox", () => {
     expect(state()).toEqual(["40", "40%", "40%"]);
     input.focus();
     pointer(mark, "pointerdown", 20);
+    expect(document.documentElement.classList.contains("dragging-slider-label")).toBe(false);
     pointer(mark, "pointermove", 30);
+    expect(document.documentElement.classList.contains("dragging-slider-label")).toBe(true);
     expect(document.activeElement).toBe(track);
     expect(state()).toEqual(["45", "45%", "45%"]);
     pointer(mark, "pointercancel", 30);
+    expect(document.documentElement.classList.contains("dragging-slider-label")).toBe(false);
     key(input, "ArrowDown");
     expect(state()).toEqual(["39", "39%", "39%"]);
     key(input, "Escape");
