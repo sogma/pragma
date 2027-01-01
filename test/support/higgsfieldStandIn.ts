@@ -27,13 +27,14 @@ export interface HiggsfieldStandIn {
   confirmTypes: string[];
   // How many models_explore gets have answered.
   explores: number;
-  generateCalls: Array<Record<string, unknown>>;
-  // Price asks (`get_cost`), which submit nothing, and the price they answer.
-  costCalls: Array<Record<string, unknown>>;
+  // Record quotes and submissions together so a late price check is visible.
+  generationRequests: Array<Record<string, unknown>>;
+  readonly generateCalls: Array<Record<string, unknown>>;
+  dropNextReply?: "quote" | "submission";
   creditsExact: number;
   authorizations: string[];
   // A media id the server refuses, as for an upload made by another account.
-  refusedMediaId?: string;
+  refuseMedia?: { id: string; at: "quote" | "submission" };
   jobRunning: boolean;
   // The file name a finished image job's result URL ends in.
   resultImageName: string;
@@ -76,7 +77,7 @@ export async function startHiggsfieldStandIn(): Promise<HiggsfieldStandIn> {
     res.end(JSON.stringify(body));
   };
 
-  const answers = (name: string, args: Record<string, unknown>): Record<string, unknown> => {
+  const answers = (name: string, args: Record<string, unknown>): Record<string, unknown> | undefined => {
     if (name === "media_upload") {
       standIn.uploadNames.push(String(args.filename));
       const result = fixture("upload");
@@ -118,14 +119,20 @@ export async function startHiggsfieldStandIn(): Promise<HiggsfieldStandIn> {
     if (name === "generate_image" || name === "generate_video") {
       lastJob = name === "generate_video" ? "video" : "image";
       const params = args.params as Record<string, unknown>;
-      (params.get_cost ? standIn.costCalls : standIn.generateCalls).push(params);
+      standIn.generationRequests.push(params);
       const medias = (params.medias ?? []) as Array<{ value: string }>;
-      if (standIn.refusedMediaId && medias.some((media) => media.value === standIn.refusedMediaId)) {
+      const phase = params.get_cost ? "quote" : "submission";
+      const refused = standIn.refuseMedia;
+      if (refused?.at === phase && medias.some((media) => media.value === refused.id)) {
         return {
           content: [{ type: "text", text: "Media not found" }],
           structuredContent: { error: "Media not found" },
           isError: true,
         };
+      }
+      if (standIn.dropNextReply === phase) {
+        standIn.dropNextReply = undefined;
+        return;
       }
       if (params.get_cost) {
         return {
@@ -168,8 +175,10 @@ export async function startHiggsfieldStandIn(): Promise<HiggsfieldStandIn> {
     uploadNames: [],
     confirmTypes: [],
     explores: 0,
-    generateCalls: [],
-    costCalls: [],
+    generationRequests: [],
+    get generateCalls() {
+      return this.generationRequests.filter((request) => !request.get_cost);
+    },
     creditsExact: 0.12,
     authorizations: [],
     jobRunning: false,
@@ -226,6 +235,7 @@ export async function startHiggsfieldStandIn(): Promise<HiggsfieldStandIn> {
             : message.method === "tools/call"
               ? answers(message.params?.name ?? "", message.params?.arguments ?? {})
               : {};
+      if (!result) return res.destroy();
       const delay = message.params?.name === "jobs_wait" ? standIn.pollDelayMs : 0;
       setTimeout(() => json(res, { jsonrpc: "2.0", id: message.id, result }), delay);
     });

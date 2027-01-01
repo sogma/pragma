@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { credentialStore } from "../../src/config/credentials.ts";
 import type { ResolvedMcpServer } from "../../src/config/loadConfig.ts";
@@ -31,6 +32,8 @@ import { isolateConfig } from "../support/isolation.ts";
 // error's own words do.
 
 const REFERENCE = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 9, 9, 9]);
+const DIGEST = createHash("sha256").update(REFERENCE).digest("hex");
+const MEDIA_ID = "75e4ac19-3b0b-4b2a-8241-954298598ee9";
 const JOB_ID = "71db41af-5b54-46b5-a88d-0eb4167ee799";
 
 let standIn: HiggsfieldStandIn;
@@ -74,6 +77,73 @@ afterEach(async () => {
   await standIn.close();
 });
 
+function expectPricedOnceThenSubmitted() {
+  const [submitted] = standIn.generateCalls;
+  expect(standIn.generationRequests).toEqual([{ ...submitted, get_cost: true }, submitted]);
+}
+
+describe("a cached Higgsfield reference", () => {
+  it.each(["image", "video"])("never resubmits after losing the reply to a paid %s request", async (kind) => {
+    cache.set(DIGEST, MEDIA_ID);
+    standIn.dropNextReply = "submission";
+    const mediaCache = memoryCache();
+    const prompt = "a red cup";
+    const started =
+      kind === "image"
+        ? higgsfieldImageJobs(server, "soul_2", { mediaCache }).start({
+            prompt,
+            references: [{ mediaType: "image/png", data: REFERENCE }],
+          })
+        : startVideoJob(higgsfieldVideoModel(server, "seedance1_5", { mediaCache }), { prompt, startFrame: REFERENCE });
+
+    await expect(started).rejects.toThrow(/may have accepted the job/);
+    expectPricedOnceThenSubmitted();
+    expect(standIn.uploads).toHaveLength(0);
+    expect(cache.get(DIGEST)).toBe(MEDIA_ID);
+  });
+
+  it("leaves the reference alone and submits nothing when the price reply is lost", async () => {
+    cache.set(DIGEST, MEDIA_ID);
+    standIn.dropNextReply = "quote";
+    const jobs = higgsfieldImageJobs(server, "soul_2", { mediaCache: memoryCache() });
+    await expect(
+      jobs.start({ prompt: "a red cup", references: [{ mediaType: "image/png", data: REFERENCE }] }),
+    ).rejects.toThrow();
+    expect(standIn.generationRequests).toMatchObject([{ get_cost: true }]);
+    expect(standIn.uploads).toHaveLength(0);
+    expect(cache.get(DIGEST)).toBe(MEDIA_ID);
+  });
+
+  it("uploads afresh once when the price check refuses a cached media id", async () => {
+    cache.set(DIGEST, "stale-id");
+    standIn.refuseMedia = { id: "stale-id", at: "quote" };
+    await callImageModel(model(), { prompt: "a red cup", references: [{ mediaType: "image/png", data: REFERENCE }] });
+
+    expect(standIn.generationRequests).toMatchObject([
+      { get_cost: true, medias: [{ value: "stale-id" }] },
+      { get_cost: true, medias: [{ value: MEDIA_ID }] },
+      { medias: [{ value: MEDIA_ID }] },
+    ]);
+    expect(standIn.generateCalls).toHaveLength(1);
+    expect(standIn.uploads).toHaveLength(1);
+    expect(cache.get(DIGEST)).toBe(MEDIA_ID);
+  });
+
+  it("leaves a fresh upload to the next request when only the submission refuses the reference", async () => {
+    cache.set(DIGEST, "stale-id");
+    standIn.refuseMedia = { id: "stale-id", at: "submission" };
+    const jobs = higgsfieldImageJobs(server, "soul_2", { mediaCache: memoryCache() });
+    const request = { prompt: "a red cup", references: [{ mediaType: "image/png", data: REFERENCE }] };
+    await expect(jobs.start(request)).rejects.toThrow("Media not found");
+    expectPricedOnceThenSubmitted();
+    expect(standIn.uploads).toHaveLength(0);
+
+    await jobs.start(request);
+    expect(standIn.uploads).toHaveLength(1);
+    expect(standIn.generateCalls[1].medias).toEqual([{ value: MEDIA_ID, role: "image" }]);
+  });
+});
+
 describe("higgsfieldImageModel", () => {
   it("uploads the reference, submits on credits, waits, and downloads the result, keeping the server's own picks as notes", async () => {
     standIn.adjustments = {
@@ -96,7 +166,7 @@ describe("higgsfieldImageModel", () => {
       images: [{ jobId: JOB_ID, cost: { amount: 0.12, unit: "credits" }, notes: result.notes }],
     });
     expect(result.cost).toEqual({ amount: 0.12, unit: "credits" });
-    expect(standIn.costCalls).toEqual([{ ...standIn.generateCalls[0], get_cost: true }]);
+    expectPricedOnceThenSubmitted();
     expect(standIn.uploads).toEqual([{ contentType: "image/png", bytes: REFERENCE.length }]);
     expect(standIn.generateCalls[0]).toEqual({
       model: "soul_2",
@@ -104,7 +174,7 @@ describe("higgsfieldImageModel", () => {
       count: 1,
       use_unlim: false,
       aspect_ratio: "16:10",
-      medias: [{ value: "75e4ac19-3b0b-4b2a-8241-954298598ee9", role: "image" }],
+      medias: [{ value: MEDIA_ID, role: "image" }],
     });
     expect(standIn.authorizations.every((header) => header === "Bearer test-key")).toBe(true);
   });
@@ -116,22 +186,9 @@ describe("higgsfieldImageModel", () => {
 
     expect(standIn.uploads).toHaveLength(1);
     expect(standIn.generateCalls.map((params) => params.medias)).toEqual([
-      [{ value: "75e4ac19-3b0b-4b2a-8241-954298598ee9", role: "image" }],
-      [{ value: "75e4ac19-3b0b-4b2a-8241-954298598ee9", role: "image" }],
+      [{ value: MEDIA_ID, role: "image" }],
+      [{ value: MEDIA_ID, role: "image" }],
     ]);
-  });
-
-  it("uploads afresh when the server refuses a cached media id", async () => {
-    const request = { prompt: "a red cup", references: [{ mediaType: "image/png", data: REFERENCE }] };
-    await callImageModel(model(), request);
-    const [digest] = [...cache.keys()];
-    cache.set(digest, "stale-id");
-    standIn.refusedMediaId = "stale-id";
-
-    await callImageModel(model(), request);
-
-    expect(standIn.uploads).toHaveLength(2);
-    expect(cache.get(digest)).toBe("75e4ac19-3b0b-4b2a-8241-954298598ee9");
   });
 
   it("warns about a size, which Higgsfield doesn't take", async () => {
@@ -212,7 +269,6 @@ describe("higgsfieldImageModel", () => {
 describe("higgsfieldVideoModel", () => {
   const START = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 1, 1, 1]);
   const END = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 2, 2, 2]);
-  const MEDIA_ID = "75e4ac19-3b0b-4b2a-8241-954298598ee9";
   const videoModel = (modelId = "seedance1_5") =>
     higgsfieldVideoModel(server, modelId, { mediaCache: memoryCache(), videoCheckMs: 50 });
   const startOptions = (fields: Partial<VideoCallOptions> = {}): VideoCallOptions => ({
@@ -270,7 +326,7 @@ describe("higgsfieldVideoModel", () => {
         ],
       },
     ]);
-    expect(standIn.costCalls).toEqual([{ ...standIn.generateCalls[0], get_cost: true }]);
+    expectPricedOnceThenSubmitted();
   });
 
   // Seedance 2.5 starts in a prompt-only mode, and moves to one that takes
@@ -525,7 +581,7 @@ describe("higgsfieldImageJobs", () => {
       quote: { amount: 0.12, unit: "credits" },
       settings: { aspectRatio: "3:2" },
     });
-    expect(standIn.costCalls).toEqual([{ ...standIn.generateCalls[0], get_cost: true }]);
+    expectPricedOnceThenSubmitted();
     expect(standIn.generateCalls[0]).toMatchObject({ model: "soul_2", prompt: "a red cup", aspect_ratio: "16:10" });
 
     standIn.jobRunning = true;

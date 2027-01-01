@@ -178,21 +178,35 @@ function higgsfieldSession(server: ResolvedMcpServer, deps: HiggsfieldDeps) {
     fresh = false,
   ): Promise<{ submitted: Fields; sent: Fields; credits?: number }> {
     const { placed, cachedDigests } = await medias(client, uploads, fresh, signal);
-    const request = params(placed);
-    try {
-      // No answer to a job says what it charged, so the price is asked first:
-      // free, and it submits nothing.
-      const quote = await call(client, tool, { params: { ...request, get_cost: true } }, signal);
-      const credits = (quote.cost as Fields | undefined)?.credits_exact;
-      const submitted = await call(client, tool, { params: request }, signal);
-      return { submitted, sent: request, credits: typeof credits === "number" ? credits : undefined };
-    } catch (error) {
-      // A media id can go stale (another account, an expired upload): refused
-      // once, the images upload afresh. Nothing was submitted, so nothing bills.
-      if (fresh || cachedDigests.length === 0) throw error;
+    async function forgetReferences() {
       for (const digest of cachedDigests) await mediaCache.drop(digest);
+    }
+
+    const request = params(placed);
+    let quote: Fields;
+    try {
+      quote = await call(client, tool, { params: { ...request, get_cost: true } }, signal);
+    } catch (error) {
+      // Only a refused quote can trigger an automatic retry. A lost
+      // answer to the paid call could leave a job running and billing.
+      if (!(error instanceof Refusal) || fresh || cachedDigests.length === 0) throw error;
+      await forgetReferences();
       return submit(client, tool, params, uploads, signal, true);
     }
+    const credits = (quote.cost as Fields | undefined)?.credits_exact;
+    let submitted: Fields;
+    try {
+      submitted = await call(client, tool, { params: request }, signal);
+    } catch (error) {
+      if (error instanceof Refusal) {
+        await forgetReferences();
+        throw error;
+      }
+      throw new Error(`${server.label} may have accepted the job. Check your jobs there before trying again.`, {
+        cause: error,
+      });
+    }
+    return { submitted, sent: request, credits: typeof credits === "number" ? credits : undefined };
   }
 
   function jobId(submitted: Fields): string {
