@@ -8,53 +8,63 @@
   {
     "id": "focus",
     "type": "activeRow",
-    "position": {"x":0,"y":420},
+    "position": {"x":15,"y":363},
     "config": {},
     "description": "Click a cell in Passages to look up that passage."
   },
   {
     "id": "memory",
     "type": "loadTableRows",
-    "position": {"x":300,"y":0},
-    "config": {"tablePath":"../memory.table.html"},
+    "position": {"x":311,"y":101},
+    "config": {
+      "tablePath": "../memory.table.html"
+    },
     "label": "Translation memory"
   },
   {
     "id": "english",
     "type": "getField",
-    "position": {"x":300,"y":310},
-    "config": {"field1Key":"source"},
+    "position": {"x":312,"y":283},
+    "config": {
+      "field1Key": "source"
+    },
     "label": "English"
   },
   {
     "id": "matches",
     "type": "matchRows",
-    "position": {"x":620,"y":140},
-    "config": {"column":"source","min_score":"65","limit":"3"}
+    "position": {"x":632,"y":129},
+    "config": {
+      "column": "source",
+      "min_score": "65",
+      "limit": "3"
+    }
   },
   {
     "id": "choose",
     "type": "selectItem",
-    "position": {"x":992,"y":140},
+    "position": {"x":993,"y":118},
     "config": {
       "question": "Choose a draft translation",
       "template": "**{{match_score}}% match**\n{{source}}\n---\n{{translation}}",
       "compareField": "source",
       "allowSkip": "true"
     },
-    "size": {"width":330,"height":280}
+    "size": {"width":344,"height":279}
   },
   {
     "id": "spanish",
     "type": "getField",
-    "position": {"x":1390,"y":140},
-    "config": {"field1Key":"translation"},
+    "position": {"x":1403,"y":251},
+    "config": {
+      "field1Key": "translation"
+    },
     "label": "Spanish"
   },
   {
     "id": "draft",
     "type": "updateRow",
-    "position": {"x":1740,"y":405},
+    "position": {"x":1740,"y":396},
     "config": {
       "tablePath": "../passages.table.html",
       "columns": [{"id":"source","type":"text","label":"English"},{"id":"translation","type":"text","label":"Translation"},{"id":"status","type":"select","label":"Status","options":["To translate","Drafted","Approved"]}],
