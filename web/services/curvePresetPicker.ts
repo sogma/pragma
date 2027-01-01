@@ -14,6 +14,9 @@ import {
 import type { DialogService } from "./dialog.ts";
 import type { MenuItem } from "./menus.ts";
 
+const names = new Intl.Collator(undefined, { numeric: true, sensitivity: "base" });
+const byName = (a: CurvePreset, b: CurvePreset) => names.compare(a.name, b.name);
+
 export interface CurveChoice extends CurvePreset {
   source: "personal" | "pragma";
 }
@@ -127,8 +130,13 @@ export function createCurvePresetPicker(options: {
     const asked = target;
     opening = true;
     try {
-      const presets = await fetchCurvePresets();
+      const listed = await fetchCurvePresets();
       if (!current(asked)) return;
+      const presets = {
+        ...listed,
+        personal: listed.personal.toSorted(byName),
+        pragma: listed.pragma.toSorted(byName),
+      };
       openPickerMenu(menus, button, {
         ariaLabel: "Curves presets",
         search: "Search presets",
