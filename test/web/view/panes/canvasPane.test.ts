@@ -40,6 +40,7 @@ import {
 } from "../../../../web/lib/brushSettings.ts";
 import { gradientAs } from "../../../../web/lib/canvasGradient.ts";
 import { lineOf, type PathLayer } from "../../../../web/lib/canvasPath.ts";
+import { DisposableStore } from "../../../../web/lib/disposable.ts";
 import { createEntryDrag } from "../../../../web/lib/entryDrag.ts";
 import { FILE_CHIP_MENU } from "../../../../web/lib/fileChip.ts";
 import { LINKED_FILE_MENU, LINKED_FROM_MENU } from "../../../../web/lib/linkMenus.ts";
@@ -294,7 +295,10 @@ function setup(
     showControls: vi.fn(),
     fileWork: fakeFileWork(),
   };
-  const pane = createCanvasPane(group, deps);
+  const lifetime = new DisposableStore();
+  const pane = lifetime.add(createCanvasPane(group, deps));
+  const dispose = () => lifetime.dispose();
+  onTestFinished(dispose);
   const { layers } = pane;
   document.body.replaceChildren(
     pane.element,
@@ -331,6 +335,7 @@ function setup(
   };
   return {
     pane,
+    dispose,
     deps,
     group,
     dialog,
@@ -668,7 +673,6 @@ describe("an open canvas", () => {
     mark.dispatchEvent(new MouseEvent("dblclick", { bubbles: true }));
     expect(scale()).toBe(1);
     expect(saved()).toBeUndefined();
-    pane.dispose();
   });
 
   it("moves a dragged row, restacking the layers", async () => {
@@ -1167,7 +1171,6 @@ describe("Pixel view", () => {
     expect(Number.parseInt(zoom.value, 10)).toBeGreaterThan(200);
     expect(toggle(pane).getAttribute("aria-pressed")).toBe("false");
     expect(deps.fetchPicture).not.toHaveBeenCalled();
-    pane.dispose();
   });
 
   it("shows the saved pixels of a shape over an image on demand without editing it", async () => {
@@ -1187,7 +1190,6 @@ describe("Pixel view", () => {
     expect(button.dataset.tooltip).toBe("Turn on pixel view");
     expect(pane.element.querySelector(".canvas-proof")).toBeNull();
     expect(deps.scheduleSave).not.toHaveBeenCalled();
-    pane.dispose();
   });
 
   it("keeps the saved pixels through view changes where Film reduces the picture", async () => {
@@ -1211,7 +1213,6 @@ describe("Pixel view", () => {
       expect(proof()).toBeNull();
       await vi.runAllTimersAsync();
       expect(deps.fetchPicture).toHaveBeenCalledTimes(1);
-      pane.dispose();
     });
   });
 
@@ -1239,7 +1240,6 @@ describe("Pixel view", () => {
     }
     expect(deps.fetchPicture).not.toHaveBeenCalled();
     expect(deps.scheduleSave).not.toHaveBeenCalled();
-    pane.dispose();
   });
 
   it("shows the saved pixels of any canvas with Film at rest, at every zoom, but both sides live in a comparison", async () => {
@@ -1263,7 +1263,6 @@ describe("Pixel view", () => {
       await vi.runAllTimersAsync();
       expect(proof()).not.toBeNull();
       expect(deps.scheduleSave).not.toHaveBeenCalled();
-      pane.dispose();
     });
   });
 
@@ -1284,7 +1283,6 @@ describe("Pixel view", () => {
       expect(shown()).toBe(false);
       await zoomTo(pane, 50);
       expect(shown()).toBe(true);
-      pane.dispose();
     });
   });
 
@@ -1304,7 +1302,6 @@ describe("Pixel view", () => {
       expect(deps.fetchPicture).toHaveBeenCalledTimes(2);
       expect(toggle(pane).getAttribute("aria-pressed")).toBe("false");
       expect(group.announce).toHaveBeenCalledWith(expect.stringContaining("Pixel view"));
-      pane.dispose();
     });
   });
 
@@ -1325,7 +1322,6 @@ describe("Pixel view", () => {
       window.dispatchEvent(new PointerEvent("pointerup", at));
       await vi.runAllTimersAsync();
       expect(deps.fetchPicture).toHaveBeenCalledWith(PATH, "r2");
-      pane.dispose();
     });
   });
 
@@ -1340,7 +1336,6 @@ describe("Pixel view", () => {
     toggle(pane).click();
     pane.clearInput();
     expect(toggle(pane).getAttribute("aria-pressed")).toBe("false");
-    pane.dispose();
   });
 
   it("goes back to Vector view and announces a failed Pixel view", async () => {
@@ -1351,7 +1346,6 @@ describe("Pixel view", () => {
     await vi.runAllTimersAsync();
     expect(toggle(pane).getAttribute("aria-pressed")).toBe("false");
     expect(group.announce).toHaveBeenCalledWith(expect.stringContaining("Pixel view"));
-    pane.dispose();
   });
 });
 
@@ -1964,7 +1958,7 @@ describe("adding an image", () => {
     });
 
     it("hides the line as the drag leaves, and shows none for a drag with no image", async () => {
-      const { deps, drag, line, list, pane } = await opened();
+      const { deps, drag, line, list } = await opened();
       deps.drags.start([node("art/a.png")]);
       drag("dragover", 40);
       expect(line.hidden).toBe(false);
@@ -1973,7 +1967,6 @@ describe("adding an image", () => {
       deps.drags.start([node("notes.md")]);
       expect(drag("dragover", 40).defaultPrevented).toBe(false);
       expect(line.hidden).toBe(true);
-      pane.dispose();
     });
 
     it("takes none on a canvas it can't edit", async () => {
@@ -2949,7 +2942,6 @@ describe("scaling a text box", () => {
     stage()[0].dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
     expect(saved()).toContain(">Small sale</li>");
     expect(revoke).toHaveBeenCalledWith("blob:ink");
-    pane.dispose();
   });
 
   it("frames each of a text's vignettes by the box its layout names, scaled with the glyphs", async () => {
@@ -2968,7 +2960,6 @@ describe("scaling a text box", () => {
     expect(stage()[0].style.filter).toBe(framed(`${id}--6_0_315_72`));
     expect(saved()).not.toContain("--6_0_315_72");
     expect(saved()).toContain(`filter: url('#${id}') invert(100%) url('#${id}')`);
-    pane.dispose();
   });
 
   it("scales the same glyphs during a drag and drops them if the fresh layout fails", async () => {
@@ -2984,7 +2975,6 @@ describe("scaling a text box", () => {
     await vi.waitFor(() => expect(stage()[0].textContent).toBe("Big sale"));
     expect(stage()[0].style.height).toBe("");
     expect(revoke).toHaveBeenCalledWith("blob:ink");
-    pane.dispose();
   });
 
   it("refits only the edited infinite canvas when the host wraps text onto more lines", async () => {
@@ -3004,7 +2994,6 @@ describe("scaling a text box", () => {
     pane.keyEdit("undo");
     expect(saved()).toContain('data-width="200" data-height="48"');
     expect(revoke).toHaveBeenCalled();
-    pane.dispose();
   });
 
   it("keeps the opposite corner in place when a rotated layer wraps after release", async () => {
@@ -3017,7 +3006,6 @@ describe("scaling a text box", () => {
     await vi.waitFor(() => expect(stage()[0].style.height).toBe("96px"));
     const { left, top, width } = stage()[0].style;
     expect([left, top, width]).toEqual(["36px", "-54px", "100px"]);
-    pane.dispose();
   });
 
   it("shows a text box's corners and sides, and an image's corners alone", async () => {
@@ -4672,7 +4660,6 @@ describe("LUT layers", () => {
         const all = () => [...pane.element.querySelectorAll<HTMLCanvasElement>(".canvas-box canvas[data-backdrop]")];
         await vi.waitFor(() => expect(all().length).toBeGreaterThan(1));
         check(all());
-        pane.dispose();
       });
     }
 
@@ -4720,7 +4707,6 @@ describe("LUT layers", () => {
         const sample = pane.controls?.querySelector(".canvas-levels-sample");
         const inside = [...(sample?.querySelectorAll<HTMLCanvasElement>("canvas") ?? [])];
         expect(inside.map((canvas) => canvas.dataset.copyOf)).toEqual([drawn?.dataset.backdrop]);
-        pane.dispose();
       }));
   });
 
@@ -4991,7 +4977,6 @@ function showHistory(pane: CanvasPane) {
   const { element } = pane.history;
   document.body.append(element);
   pane.history.setInSight(true);
-  onTestFinished(() => pane.dispose());
   const steps = () => [...element.querySelectorAll("button")];
   return {
     labels: () => steps().map((step) => step.textContent),
@@ -9054,7 +9039,6 @@ describe("the Tools column", () => {
 describe("the frame stats", () => {
   it("shows while its setting is on, and stays while the pointer is away", async () => {
     const { open, pane, deps } = setup(newCanvasHtml({ width: 4, height: 4, layers: [TOP, UNDER] }, PATH), BOTH);
-    onTestFinished(() => pane.dispose());
     await open();
     const readout = pane.element.querySelector<HTMLElement>(".canvas-stat");
     expect(readout?.hidden).toBe(true);
@@ -9069,9 +9053,9 @@ describe("the frame stats", () => {
   });
 
   it("asks for no more frames once the pane is gone", async () => {
-    const { open, pane, deps } = setup(newCanvasHtml({ width: 4, height: 4, layers: [TOP, UNDER] }, PATH), BOTH);
+    const { open, dispose, deps } = setup(newCanvasHtml({ width: 4, height: 4, layers: [TOP, UNDER] }, PATH), BOTH);
     await open();
-    pane.dispose();
+    dispose();
     const frames = vi.spyOn(window, "requestAnimationFrame");
     deps.showStats.set(true);
     expect(frames).not.toHaveBeenCalled();
