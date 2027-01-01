@@ -89,10 +89,32 @@ export function writeHostStateFile(filePath: string, value: unknown, options: { 
     } finally {
       closeSync(fd);
     }
-    renameSync(tempPath, filePath);
+    replaceHostStateFile(tempPath, filePath);
   } catch (error) {
-    rmSync(tempPath, { force: true });
+    try {
+      rmSync(tempPath, { force: true });
+    } catch {
+      // The same lock can prevent cleanup. Report what stopped the save.
+    }
     throw error;
+  }
+}
+
+// Windows can briefly deny replacement while another process has a file
+// open. Keep the waits short because this also runs on Electron's main thread.
+const RENAME_RETRIES_MS = [5, 10, 20];
+
+function replaceHostStateFile(tempPath: string, filePath: string): void {
+  for (let attempt = 0; ; attempt++) {
+    try {
+      renameSync(tempPath, filePath);
+      return;
+    } catch (error) {
+      if (process.platform !== "win32" || attempt >= RENAME_RETRIES_MS.length) throw error;
+      const code = (error as NodeJS.ErrnoException).code;
+      if (code !== "EPERM" && code !== "EACCES" && code !== "EBUSY") throw error;
+      Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, RENAME_RETRIES_MS[attempt]);
+    }
   }
 }
 

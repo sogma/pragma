@@ -1,6 +1,6 @@
-import { readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
+import { readdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import path from "node:path";
-import { beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   HostStateParseError,
   readHostStateFile,
@@ -10,10 +10,21 @@ import {
 import { globalConfigPath, loadGlobalConfig, saveGlobalConfig } from "../../src/config/loadConfig.ts";
 import { isolateConfig } from "../support/isolation.ts";
 
+vi.mock("node:fs", async (load) => {
+  const actual = await load<typeof import("node:fs")>();
+  return { ...actual, renameSync: vi.fn(actual.renameSync), rmSync: vi.fn(actual.rmSync) };
+});
+
 let dir: string;
 
 beforeEach(() => {
   dir = isolateConfig();
+});
+
+afterEach(() => {
+  vi.unstubAllGlobals();
+  vi.mocked(renameSync).mockReset();
+  vi.mocked(rmSync).mockReset();
 });
 
 describe("readHostStateFile", () => {
@@ -46,6 +57,52 @@ describe("writeHostStateFile", () => {
     writeHostStateFile(path.join(dir, "state.json"), { a: 1 });
 
     expect(readdirSync(dir)).toEqual(["state.json"]);
+  });
+
+  it.each(["EPERM", "EACCES", "EBUSY"])("retries the same rename after a temporary %s on Windows", (code) => {
+    vi.stubGlobal("process", Object.create(process, { platform: { value: "win32" } }));
+    const target = path.join(dir, "state.json");
+    writeFileSync(target, "{}");
+    const rename = vi.mocked(renameSync).mockImplementationOnce(() => {
+      throw Object.assign(new Error("busy"), { code });
+    });
+
+    writeHostStateFile(target, { updated: true });
+
+    expect(rename.mock.calls[1]).toEqual([rename.mock.calls[0][0], target]);
+    expect(readHostStateFile(target)).toEqual({ updated: true });
+    expect(readdirSync(dir)).toEqual(["state.json"]);
+  });
+
+  it.each([
+    { platform: "win32", code: "EPERM", attempts: 4 },
+    { platform: "win32", code: "ENOENT", attempts: 1 },
+    { platform: "linux", code: "EPERM", attempts: 1 },
+  ])("keeps the previous file and reports $code on $platform", ({ platform, code, attempts }) => {
+    vi.stubGlobal("process", Object.create(process, { platform: { value: platform } }));
+    const target = path.join(dir, "state.json");
+    writeFileSync(target, '{"keep":true}');
+    const error = Object.assign(new Error("rename failed"), { code });
+    vi.mocked(renameSync).mockImplementation(() => {
+      throw error;
+    });
+
+    expect(() => writeHostStateFile(target, { updated: true })).toThrow(error);
+    expect(renameSync).toHaveBeenCalledTimes(attempts);
+    expect(readHostStateFile(target)).toEqual({ keep: true });
+    expect(readdirSync(dir)).toEqual(["state.json"]);
+  });
+
+  it("reports the rename error even when removing the temporary file also fails", () => {
+    vi.mocked(renameSync).mockImplementation(() => {
+      throw new Error("rename failed");
+    });
+    vi.mocked(rmSync).mockImplementationOnce(() => {
+      throw new Error("cleanup failed");
+    });
+
+    expect(() => writeHostStateFile(path.join(dir, "state.json"), {})).toThrow("rename failed");
+    expect(rmSync).toHaveBeenCalledOnce();
   });
 
   // The failure this exists for: a plain writeFileSync truncates first, so a
