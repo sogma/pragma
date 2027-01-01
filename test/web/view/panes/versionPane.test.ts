@@ -1,15 +1,16 @@
 // @vitest-environment jsdom
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { HistoryVersionResponse } from "../../../../src/protocol/api.ts";
-import type { HistoryVersion, Tab } from "../../../../web/core/apiClient.ts";
+import { ApiError, type HistoryVersion, type Tab } from "../../../../web/core/apiClient.ts";
 import { dateTimeLabel } from "../../../../web/lib/dateText.ts";
 
-const answers = new Map<string, HistoryVersionResponse>();
+const answers = new Map<string, HistoryVersionResponse | Error>();
 
-vi.mock("../../../../web/core/apiClient.ts", () => ({
+vi.mock("../../../../web/core/apiClient.ts", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("../../../../web/core/apiClient.ts")>()),
   fetchHistoryVersion: vi.fn(async (_path: string, id: string) => {
-    const answer = answers.get(id);
-    if (!answer) throw new Error("404 Not Found");
+    const answer = answers.get(id) ?? new ApiError("No such version", 404);
+    if (answer instanceof Error) throw answer;
     return answer;
   }),
 }));
@@ -204,6 +205,26 @@ describe("the version pane", () => {
     await pane.setInput(tabFor({ ...VERSION, id: "expired" }), current);
     expect(note()).toBe("This version is no longer kept.");
     expect(copy.disabled && restoreButton.disabled).toBe(true);
+  });
+
+  it.each([
+    [
+      new ApiError("This space's folder can't be reached right now.", 503),
+      "This space's folder can't be reached right now.",
+    ],
+    [new TypeError("Failed to fetch"), "Pragma isn't answering."],
+  ])("calls a version it couldn't ask for out of reach, never dropped: %s", async (error, words) => {
+    answers.set("v1", error);
+    const { pane, copy, restoreButton, note } = setup();
+    await pane.setInput(tabFor(), current);
+    expect(note()).toBe(words);
+    expect(copy.disabled && restoreButton.disabled).toBe(true);
+
+    // The same version, asked for again once it can be.
+    answers.set("v1", { content: "older\n", current: "newer\n" });
+    await pane.setInput(tabFor(), current);
+    expect(note()).toBeUndefined();
+    expect(restoreButton.disabled).toBe(false);
   });
 
   it("drops an answer that lands after the tab has moved on", async () => {

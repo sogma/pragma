@@ -389,6 +389,14 @@ describe("a click on an offline media field", () => {
     expect(facts).toEqual([["Path", "lib:takes/one.png"]]);
   });
 
+  it("says Pragma isn't answering when nothing answers the question", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () => Promise.reject(new TypeError("Failed to fetch"))),
+    );
+    expect((await explained("cover.png")).reason).toBe("Pragma isn't answering.");
+  });
+
   it("says a file that is there can't be decoded, with its size", async () => {
     answer(200, { kind: "file", size: 2048, modified: "2026-11-04T00:00:00Z" });
     const clip = await explained("take.mov");

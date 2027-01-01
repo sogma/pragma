@@ -5,9 +5,11 @@
 // The version rides on its tab, never persisted.
 import { isCanvasFile } from "../../../src/protocol/types.ts";
 import {
+  ApiError,
   fetchHistoryVersion,
   type HistoryVersion,
   type HistoryVersionResponse,
+  requestFailure,
   type Tab,
 } from "../../core/apiClient.ts";
 import { replacedBy } from "../../core/versionText.ts";
@@ -135,20 +137,23 @@ export function createVersionPane(deps: VersionPaneDeps): EditorPane {
       show(undefined);
       compared = "change";
       page.clear();
+      let response: HistoryVersionResponse;
       try {
-        const response = await fetchHistoryVersion(tab.path, tab.version.id);
+        response = await fetchHistoryVersion(tab.path, tab.version.id);
+      } catch (error) {
         if (!ctx.isCurrent()) return;
-        render(tab.version, response);
-        show({
-          path: tab.path,
-          content: response.content,
-          gone: response.current === undefined,
-          canvasVersion: isCanvasFile(tab.path) ? tab.version.id : undefined,
-        });
-      } catch {
-        if (!ctx.isCurrent()) return;
-        page.missing("This version is no longer kept.");
+        const dropped = error instanceof ApiError && error.status === 404;
+        page.missing(dropped ? "This version is no longer kept." : requestFailure(error));
+        return;
       }
+      if (!ctx.isCurrent()) return;
+      render(tab.version, response);
+      show({
+        path: tab.path,
+        content: response.content,
+        gone: response.current === undefined,
+        canvasVersion: isCanvasFile(tab.path) ? tab.version.id : undefined,
+      });
     },
     clearInput() {
       show(undefined);

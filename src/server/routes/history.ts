@@ -12,7 +12,7 @@ import { contentFiles } from "../contentFiles.ts";
 import { clearHistory, historyFiles, historyVersion, historyVersions } from "../history.ts";
 import { resolveRootedPath } from "../rootedFiles.ts";
 import { skillFilePath } from "../skills.ts";
-import type { RouteContext } from "./shared.ts";
+import { type RouteContext, unreachableFolder } from "./shared.ts";
 
 // Earlier versions of the space's files, a space skill's by the path its tab
 // names it by. The app's own routes, never the agent endpoint's, and read by
@@ -61,13 +61,12 @@ export function mountHistoryRoutes(app: Hono, { spaceRoot }: RouteContext): void
 // The file's text now, or undefined when it is gone. A skill's file is found
 // through the skills' own resolver, since the rooted one refuses a dot path.
 async function currentText(spaceRoot: string, spacePath: string): Promise<string | undefined> {
-  if (isSpaceSkillAddress(spacePath)) {
-    try {
-      return await contentFiles.readText(skillFilePath(spaceRoot, spacePath));
-    } catch {
-      return undefined;
-    }
+  const resolved = isSpaceSkillAddress(spacePath) ? undefined : resolveRootedPath(spaceRoot, spacePath, "read");
+  if (resolved && isLibraryRoot(resolved.rooted.root)) return undefined;
+  try {
+    return await contentFiles.readText(resolved?.filePath ?? skillFilePath(spaceRoot, spacePath));
+  } catch (error: unknown) {
+    if (unreachableFolder(spaceRoot, spacePath) !== undefined) throw error;
+    return undefined;
   }
-  const { filePath, rooted } = resolveRootedPath(spaceRoot, spacePath, "read");
-  return isLibraryRoot(rooted.root) ? undefined : await contentFiles.readText(filePath).catch(() => undefined);
 }

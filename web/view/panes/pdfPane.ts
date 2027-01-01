@@ -6,7 +6,7 @@
 // (another kind of tab shown), so it announces itself on every load and the
 // pane replays the runtime, the open document and where the reader was.
 import type { SearchQuery } from "@codemirror/search";
-import { fetchFileRaw, trashMediaReads } from "../../core/apiClient.ts";
+import { fileFailure, mediaReads, trashMediaReads } from "../../core/apiClient.ts";
 import { createPaneFind, type FindCount, type Finder, seedText, slideIn, slideOut } from "../../findCard.ts";
 import { DisposableStore, toDisposable } from "../../lib/disposable.ts";
 import { createInspectorSection, el, iconButton, prepareMetaRows } from "../../lib/dom.ts";
@@ -28,7 +28,7 @@ import { PDF_ZOOM_LEVELS, type PdfZoom, pdfAdaptToTheme, pdfZoom, type Setting }
 export interface PdfPaneDeps {
   loadRuntime(): Promise<PdfRuntime>;
   binaryAsset(kind: string, filename: string): Promise<Uint8Array>;
-  // A GET against the raw-file route.
+  // A GET against the raw-file route, which rejects with a refusal's reason.
   fetchFile(path: string): Promise<Response>;
   // A link the document's reader followed, already checked for its scheme.
   openLink(url: string): void;
@@ -211,7 +211,7 @@ const SERVED: Omit<PdfPaneDeps, "reportReadout"> = {
   adaptToTheme: pdfAdaptToTheme,
   loadRuntime: loadPdfRuntime,
   binaryAsset: pdfBinaryAsset,
-  fetchFile: fetchFileRaw,
+  fetchFile: mediaReads.fetchFile,
   openLink: openExternalLink,
 };
 
@@ -358,6 +358,9 @@ export function createPdfPane(deps: PdfPaneDeps): PdfPane {
   // before the document says how many it has.
   let page = 0;
   let frameReady = false;
+  // The frame asks for PDF.js only as it loads, so one that couldn't be
+  // handed over then goes with the next document, or that shows blank.
+  let runtimeMissed = false;
   // The zoom PDF.js last reported: its percent, and whether it fits the width.
   let zoom = { percent: 100, fit: true };
   // Session memory only: where the reader left each document.
@@ -376,6 +379,18 @@ export function createPdfPane(deps: PdfPaneDeps): PdfPane {
   function showMessage(text: string | undefined): void {
     message.textContent = text ?? "";
     message.hidden = text === undefined;
+  }
+
+  function sendRuntime(): void {
+    runtimeMissed = false;
+    deps.loadRuntime().then(
+      (runtime) => command({ type: "init", ...runtime }),
+      () => {
+        runtimeMissed = true;
+        // What kept the document itself from loading says more.
+        if (message.hidden) showMessage("The PDF viewer couldn't be loaded.");
+      },
+    );
   }
 
   function applyReveal(): void {
@@ -480,10 +495,7 @@ export function createPdfPane(deps: PdfPaneDeps): PdfPane {
     switch (data.type) {
       case "ready":
         frameReady = false;
-        deps.loadRuntime().then(
-          (runtime) => command({ type: "init", ...runtime }),
-          () => showMessage("The PDF viewer couldn't be loaded."),
-        );
+        sendRuntime();
         sendTheme();
         return;
       case "initialized":
@@ -593,19 +605,19 @@ export function createPdfPane(deps: PdfPaneDeps): PdfPane {
       details.section.hidden = false;
       command({ type: "close" });
 
-      const response = await deps.fetchFile(tab.path).catch(() => undefined);
-      if (!ctx.isCurrent()) return;
-      if (!response?.ok) {
-        showMessage(
-          response?.status === 404
-            ? "This file isn't there any more. It may have been moved or deleted."
-            : "This PDF couldn't be loaded.",
-        );
+      let bytes: ArrayBuffer;
+      try {
+        bytes = await (await deps.fetchFile(tab.path)).arrayBuffer();
+      } catch (error) {
+        if (ctx.isCurrent()) showMessage(fileFailure(error));
         return;
       }
-      const bytes = await response.arrayBuffer();
       if (!ctx.isCurrent()) return;
       current = { path: tab.path, bytes };
+      if (runtimeMissed) {
+        showMessage(undefined);
+        sendRuntime();
+      }
       openCurrent();
     },
     clearInput() {

@@ -1,4 +1,4 @@
-import { existsSync, mkdirSync, readFileSync, symlinkSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, renameSync, symlinkSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { assert, beforeEach, describe, expect, it } from "vitest";
 import { findSpaceId, loadGlobalConfig, saveGlobalConfig } from "../../src/config/loadConfig.ts";
@@ -442,6 +442,30 @@ describe("editor listings and previews", () => {
     const frame = await json<AppletFileResponse>(app, fileUrl(launcher));
     expect(frame.imports).toEqual([{ specifier: "lib", path: module, source: "export default 1" }]);
     expect(frame).toEqual(await json<AppletFileResponse>(kept, fileUrl(launcher)));
+  });
+
+  // With a sandbox it is read first, and fails with the folder it follows.
+  it("says the space's folder is away while it is, whatever it is asked", async () => {
+    const { app, kept, root } = await fixture({ [plan]: "kept", "pic.png": "png" });
+    const readBoth = async () => [(await read(app, plan)).content, (await read(kept, plan)).content];
+    expect(await readBoth()).toEqual(["kept", "kept"]);
+    renameSync(root, `${root}-away`);
+    try {
+      const urls = [fileUrl(plan), "/api/file/raw?path=pic.png", "/api/space/folder?path=", fileUrl("lib:drive/a.md")];
+      for (const url of urls) {
+        for (const each of [app, kept]) {
+          const answer = await each.request(url);
+          expect([url, answer.status, await answer.text()]).toEqual([
+            url,
+            503,
+            "This space's folder can't be reached right now.",
+          ]);
+        }
+      }
+    } finally {
+      renameSync(`${root}-away`, root);
+    }
+    expect(await readBoth()).toEqual(["kept", "kept"]);
   });
 
   it("shows a pending Applet's code with why it mustn't run, takes an edit to it, and runs the kept one", async () => {

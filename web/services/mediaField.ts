@@ -25,7 +25,9 @@ import {
 import type { Waveform } from "../../src/protocol/waveform.ts";
 import {
   ApiError,
+  FILE_GONE,
   fetchFileRaw,
+  fileFailure,
   getAudioFormat,
   getFileInfo,
   postCreateEntry,
@@ -46,6 +48,7 @@ import { listedAsGone, writePathFrom } from "../core/spaceTree.ts";
 import { createDialogDetails, dialogActions, dialogButton } from "../lib/dialogParts.ts";
 import { el, formatFileSize } from "../lib/dom.ts";
 import { createInlineError } from "../lib/inlineError.ts";
+import { undecodableText } from "../lib/mediaDetails.ts";
 import { type ThumbnailFacts, type ThumbnailHud, thumbnailHud } from "../lib/mediaHud.ts";
 import { describeLoaded, readSvgStandInSize } from "../lib/svgSize.ts";
 import { leadTextMenu } from "../lib/textMenu.ts";
@@ -234,27 +237,6 @@ function offlineSlate(): HTMLElement {
 // Why a file shows offline: the space's listing called it gone, or its
 // picture failed to load.
 type Offline = "unlisted" | "unloaded";
-
-// A file's own tab says this of one that has gone; a cell says the same.
-const GONE_TEXT = "This file isn't there any more. It may have been moved or deleted.";
-
-// A bare "Not found" is the info route's word for nothing at the path. Any
-// other refusal, such as a library no longer registered, gives its reason in
-// its own words, which say more than the general sentence.
-function refusalText(error: unknown): string {
-  if (error instanceof ApiError && error.status === 404 && error.message === "Not found") return GONE_TEXT;
-  return error instanceof Error ? error.message : GONE_TEXT;
-}
-
-// For a file that is there but failed to load. A video's words are its own
-// tab's: a container names no codec, so ProRes in a `.mov` is the ordinary
-// case. Every image type listed decodes, so a failed one is damaged or
-// misnamed.
-function undecodableText(target: string): string {
-  return videoMediaTypeForPath(target)
-    ? "This browser can't play this video's format. The file itself is untouched."
-    : "This browser can't show this image. The file may be damaged, or not the format its name says.";
-}
 
 interface OfflineDetails {
   reason: string;
@@ -521,9 +503,9 @@ export function createMediaField(spec: MediaFieldSpec): HTMLElement {
     try {
       const info = await getFileInfo(target);
       if (info.kind === "file") size = info.size;
-      reason = size === undefined ? GONE_TEXT : undecodableText(target);
+      reason = size === undefined ? FILE_GONE : undecodableText(target);
     } catch (error) {
-      reason = refusalText(error);
+      reason = fileFailure(error);
     } finally {
       checking = false;
     }

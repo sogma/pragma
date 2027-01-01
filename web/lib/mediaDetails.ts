@@ -2,6 +2,7 @@
 // the Info rows of the media tabs and a gallery's selection.
 // A fact the header doesn't give gets no row.
 import type { AudioFormatResponse, ClipDetails, PictureDetails, PixelFormat } from "../../src/protocol/api.ts";
+import { fileKindForPath } from "../../src/protocol/types.ts";
 import { countText, formatFrameRate } from "./dom.ts";
 
 export interface DetailRow {
@@ -139,4 +140,15 @@ export function audioDetailRows(format: AudioFormatResponse | undefined, unknown
     { label: "Channels", value: format?.channels ? channelsText(format.channels) : unknown },
     { label: "Bitrate", value: format?.bitrate ? `${Math.round(format.bitrate / 1000)} kbps` : unknown },
   ];
+}
+
+/** Why a file that is there doesn't show. A container names no codec, so
+ * ProRes in a `.mov` is the ordinary case, and `codec`, once its header is
+ * read, is the reason. Every image type listed decodes, so a failed one is
+ * damaged or misnamed. */
+export function undecodableText(path: string, codec?: string | null): string {
+  const kind = fileKindForPath(path);
+  return kind === "video" || kind === "audio"
+    ? `This browser can't play ${codec ? `${codec} ${kind}` : `this ${kind}'s format`}. The file itself is untouched.`
+    : "This browser can't show this image. The file may be damaged, or not the format its name says.";
 }

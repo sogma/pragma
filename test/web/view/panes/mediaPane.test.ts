@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { AudioFormatResponse } from "../../../../src/protocol/api.ts";
-import type { ClipHeaderResponse, PixelFormatResponse } from "../../../../web/core/apiClient.ts";
+import { ApiError, type ClipHeaderResponse, type PixelFormatResponse } from "../../../../web/core/apiClient.ts";
 import { DRAGGED_ENTRY_TYPE } from "../../../../web/core/paths.ts";
 import type { EditorPane } from "../../../../web/services/editorPanes.ts";
 import { MEDIA_MENU, menuContext, TRASH_MEDIA_MENU } from "../../../../web/services/videoMenu.ts";
@@ -26,8 +26,7 @@ globalThis.ResizeObserver ??= class {
 // jsdom decodes nothing: a picture counts as decoded once it has loaded.
 HTMLImageElement.prototype.decode ??= () => Promise.resolve();
 
-// The raw route's answer to a HEAD: its Content-Length is the file's size.
-const sized = async () => ({ ok: true, headers: new Headers({ "content-length": "86016" }) }) as Response;
+const sized = async () => 86016;
 
 // The server's reading of the file's header.
 const rgba8 = async (): Promise<PixelFormatResponse> => ({
@@ -42,11 +41,11 @@ const unsizedSvg = async () =>
   new Response('<svg xmlns="http://www.w3.org/2000/svg" viewBox="-130 -130 2412 1137.4"><path d="M0 0h1v1z"/></svg>');
 
 function setup(
-  head: (path: string) => Promise<Response> = sized,
+  size: (path: string) => Promise<number | undefined> = sized,
   format: (path: string) => Promise<PixelFormatResponse> = rgba8,
   file: (path: string) => Promise<Response> = unsizedSvg,
 ) {
-  const headFile = vi.fn(head);
+  const fileSize = vi.fn(size);
   const pixelFormat = vi.fn(format);
   const fetchFile = vi.fn(file);
   // The space's own context is the one a space file in no scope is seen in.
@@ -55,14 +54,14 @@ function setup(
   const contextMenu = fakeContextMenu();
   const pane = createImagePane({
     rawFileUrl: (path) => `/raw?path=${path}`,
-    headFile,
+    fileSize,
     pixelFormat,
     fetchFile,
     views: held.views,
     contextMenu,
   });
   document.body.append(pane.element);
-  return { pane, headFile, pixelFormat, fetchFile, guides, lut, held, contextMenu };
+  return { pane, fileSize, pixelFormat, fetchFile, guides, lut, held, contextMenu };
 }
 
 // Lets every lookup the open started settle.
@@ -102,6 +101,9 @@ function rightClick(target: Element, clientX = 200, clientY = 30): boolean {
   return event.defaultPrevented;
 }
 
+// Why the file doesn't show, undefined while nothing says it doesn't.
+const failure = (pane: EditorPane) => pane.element.querySelector(".inline-error")?.textContent;
+
 const current = { isCurrent: () => true };
 const tab = { kind: "image" as const, path: "art/cover.png" };
 
@@ -131,7 +133,7 @@ describe("imagePane", () => {
   // Size, modified time and SHA-256 are the Info tab's own facts, for every
   // kind; the pane adds only what the loaded bytes can answer.
   it("shows the image, with its details in the Info-tab section", async () => {
-    const { pane, headFile, pixelFormat } = setup(sized, () => new Promise(() => {}));
+    const { pane, fileSize, pixelFormat } = setup(sized, () => new Promise(() => {}));
     expect(details(pane).hidden).toBe(true);
     await pane.setInput(tab, current);
 
@@ -143,7 +145,7 @@ describe("imagePane", () => {
     expect(details(pane).hidden).toBe(false);
     expect(details(pane).querySelector(".inspector-section-title")?.textContent).toBe("Image");
     expect(rows(pane)).toEqual({ Dimensions: "…", "Color mode": "…", "Bit depth": "…" });
-    expect(headFile).toHaveBeenCalledWith("art/cover.png"); // for the overlay's size
+    expect(fileSize).toHaveBeenCalledWith("art/cover.png"); // for the overlay
     expect(pixelFormat).toHaveBeenCalledWith("art/cover.png");
 
     img?.dispatchEvent(new Event("load"));
@@ -599,7 +601,7 @@ describe("imagePane", () => {
     const contextMenu = fakeContextMenu();
     const pane = createImagePane({
       rawFileUrl: (name) => `/trash/raw?name=${name}`,
-      headFile: sized,
+      fileSize: sized,
       pixelFormat: rgba8,
       fetchFile: unsizedSvg,
       views: memoryViews().views,
@@ -745,14 +747,11 @@ const clipFormat = (format: Partial<ClipHeaderResponse> = {}): ClipHeaderRespons
 });
 const h264At25 = async (): Promise<ClipHeaderResponse> => clipFormat();
 
-function videoSetup(ok = true, format: (path: string) => Promise<ClipHeaderResponse> = h264At25) {
-  let release: () => void = () => {};
-  const headFile = vi.fn(
-    () =>
-      new Promise<Response>((resolve) => {
-        release = () => resolve({ ok, headers: new Headers({ "content-length": "3686" }) } as Response);
-      }),
-  );
+function videoSetup(
+  format: (path: string) => Promise<ClipHeaderResponse> = h264At25,
+  size: (path: string) => Promise<number | undefined> = async () => 3686,
+) {
+  const fileSize = vi.fn(size);
   const videoFormat = vi.fn(format);
   const loop = memorySetting(false);
   const volume = memorySetting({ level: 1, muted: false });
@@ -762,7 +761,7 @@ function videoSetup(ok = true, format: (path: string) => Promise<ClipHeaderRespo
   const contextMenu = fakeContextMenu();
   const pane = createVideoPane({
     rawFileUrl: (path) => `/raw?path=${path}`,
-    headFile,
+    fileSize,
     videoFormat,
     loop,
     volume,
@@ -770,7 +769,7 @@ function videoSetup(ok = true, format: (path: string) => Promise<ClipHeaderRespo
     contextMenu,
   });
   document.body.append(pane.element);
-  return { pane, headFile, videoFormat, loop, lut, held, contextMenu, release: () => release() };
+  return { pane, fileSize, videoFormat, loop, lut, held, contextMenu };
 }
 
 const videoTab = { kind: "video" as const, path: "lib:takes/BR2-FINAL-LYRA-001.mp4" };
@@ -794,7 +793,7 @@ describe("videoPane", () => {
   });
 
   it("shows a player pointed at the raw-file route, with its details in the Info-tab section", async () => {
-    const { pane, headFile, videoFormat, release } = videoSetup();
+    const { pane, fileSize, videoFormat } = videoSetup();
     const opening = pane.setInput(videoTab, current);
 
     expect(pane.element.classList.contains("editor-video")).toBe(true);
@@ -809,18 +808,15 @@ describe("videoPane", () => {
     expect(video?.parentElement?.querySelector(".video-player.is-review")).not.toBeNull();
     expect(details(pane).querySelector(".inspector-section-title")?.textContent).toBe("Video");
     expect(rows(pane)).toEqual({ Dimensions: "…", Duration: "…", "Frame rate": "…", Codec: "…" });
-    expect(headFile).toHaveBeenCalledWith("lib:takes/BR2-FINAL-LYRA-001.mp4");
+    expect(fileSize).toHaveBeenCalledWith("lib:takes/BR2-FINAL-LYRA-001.mp4");
     expect(videoFormat).toHaveBeenCalledWith("lib:takes/BR2-FINAL-LYRA-001.mp4");
-
-    release();
     await opening;
   });
 
   it("fills dimensions and duration from the loaded header", async () => {
-    const { pane, release } = videoSetup();
-    const opening = pane.setInput(videoTab, current);
-    release();
-    await opening;
+    const { pane } = videoSetup();
+    await pane.setInput(videoTab, current);
+    await settle();
 
     describeLoaded(pane.element.querySelector("video") as HTMLVideoElement, 2206, 946, 8);
     expect(rows(pane).Dimensions).toBe("2206 × 946px (21:9)");
@@ -828,10 +824,9 @@ describe("videoPane", () => {
   });
 
   it("lays dimensions and scale along the top of the picture, the header's facts and the size along the bottom", async () => {
-    const { pane, release } = videoSetup();
-    const opening = pane.setInput(videoTab, current);
-    release();
-    await opening;
+    const { pane } = videoSetup();
+    await pane.setInput(videoTab, current);
+    await settle();
 
     const video = pane.element.querySelector("video") as HTMLVideoElement;
     // The overlay is the player's next sibling: `video:hover + .media-hud`.
@@ -849,10 +844,9 @@ describe("videoPane", () => {
   });
 
   it("badges LOOK between the dimensions and the scale once a look is picked, pressed while on, following the choice every player shares", async () => {
-    const { pane, lut, release } = videoSetup();
-    const opening = pane.setInput(videoTab, current);
-    release();
-    await opening;
+    const { pane, lut } = videoSetup();
+    await pane.setInput(videoTab, current);
+    await settle();
 
     const video = pane.element.querySelector("video") as HTMLVideoElement;
     video.getBoundingClientRect = () => ({ left: 0, top: 0, width: 960, height: 540 }) as DOMRect;
@@ -883,7 +877,7 @@ describe("videoPane", () => {
     const contextMenu = fakeContextMenu();
     const pane = createVideoPane({
       rawFileUrl: (name) => `/trash/raw?name=${name}`,
-      headFile: async () => ({ ok: true, headers: new Headers({ "content-length": "3686" }) }) as Response,
+      fileSize: async () => 3686,
       videoFormat: h264At25,
       loop: memorySetting(false),
       volume: memorySetting({ level: 1, muted: false }),
@@ -900,10 +894,9 @@ describe("videoPane", () => {
   });
 
   it("opens the player's ⋮ menu at a right-click on the clip, not on its mat or its controls", async () => {
-    const { pane, contextMenu, release } = videoSetup();
-    const opening = pane.setInput(videoTab, current);
-    release();
-    await opening;
+    const { pane, contextMenu } = videoSetup();
+    await pane.setInput(videoTab, current);
+    await settle();
     const video = pane.element.querySelector("video") as HTMLVideoElement;
     const init = { bubbles: true, cancelable: true, button: 2, clientX: 300, clientY: 200 };
     video.dispatchEvent(new MouseEvent("contextmenu", init));
@@ -920,13 +913,12 @@ describe("videoPane", () => {
   });
 
   it("opens the Guides tiles or the Looks list at a right-click on their badge, not the player's ⋮ menu", async () => {
-    const { pane, contextMenu, held, lut, release } = videoSetup();
+    const { pane, contextMenu, held, lut } = videoSetup();
     const guides = held.of("lib:takes").guides;
     guides.set({ ...guides.get(), frames: ["2.39"] });
     lut.set({ lut: "panchromatic", on: true });
-    const opening = pane.setInput(videoTab, current);
-    release();
-    await opening;
+    await pane.setInput(videoTab, current);
+    await settle();
     const toggle = pane.element.querySelector(".media-hud-guides") as HTMLButtonElement;
     const badge = pane.element.querySelector(".media-hud-badge") as HTMLButtonElement;
     rightClick(toggle);
@@ -940,12 +932,11 @@ describe("videoPane", () => {
   });
 
   it("holds the guides switch before LOOK, between the dimensions and the scale, a click turning the guides", async () => {
-    const { pane, held, release } = videoSetup();
+    const { pane, held } = videoSetup();
     const guides = held.of("lib:takes").guides;
     guides.set({ ...guides.get(), frames: ["2.39"] });
-    const opening = pane.setInput(videoTab, current);
-    release();
-    await opening;
+    await pane.setInput(videoTab, current);
+    await settle();
     const [top] = pane.element.querySelectorAll(".media-hud-bar");
     const cell = top.querySelector(".media-hud-badges") as HTMLElement;
     const toggle = cell.querySelector("button.media-hud-guides") as HTMLButtonElement;
@@ -955,11 +946,10 @@ describe("videoPane", () => {
   });
 
   it("turns the look off and back on from its badge or D, leaving focus on the pane for its keys", async () => {
-    const { pane, lut, release } = videoSetup();
+    const { pane, lut } = videoSetup();
     lut.set({ lut: "panchromatic", on: true });
-    const opening = pane.setInput(videoTab, current);
-    release();
-    await opening;
+    await pane.setInput(videoTab, current);
+    await settle();
     const badge = pane.element.querySelector(".media-hud-badge") as HTMLButtonElement;
     expect(badge.getAttribute("aria-pressed")).toBe("true");
 
@@ -979,10 +969,9 @@ describe("videoPane", () => {
 
   it("fills codec and frame rate from the container header", async () => {
     const format = clipFormat({ codec: "HEVC", frameRate: 30_000 / 1001, variableFrameRate: false });
-    const { pane, release } = videoSetup(true, async () => format);
-    const opening = pane.setInput(videoTab, current);
-    release();
-    await opening;
+    const { pane } = videoSetup(async () => format);
+    await pane.setInput(videoTab, current);
+    await settle();
     expect(rows(pane)).toMatchObject({ "Frame rate": "29.97 fps", Codec: "HEVC" });
   });
 
@@ -996,10 +985,9 @@ describe("videoPane", () => {
       audio: null,
       startTimecode: "01:00:00:00",
     });
-    const { pane, release } = videoSetup(true, async () => graded);
-    const opening = pane.setInput(videoTab, current);
-    release();
-    await opening;
+    const { pane } = videoSetup(async () => graded);
+    await pane.setInput(videoTab, current);
+    await settle();
     await settle();
     expect(rows(pane)).toMatchObject({
       "Bit depth": "12 bits per channel",
@@ -1012,10 +1000,9 @@ describe("videoPane", () => {
 
   // A live-recorded WebM may carry no frame duration at all.
   it("leaves a frame rate the header doesn't give out of the overlay", async () => {
-    const { pane, release } = videoSetup(true, async () => clipFormat({ codec: "VP8", frameRate: null }));
-    const opening = pane.setInput(videoTab, current);
-    release();
-    await opening;
+    const { pane } = videoSetup(async () => clipFormat({ codec: "VP8", frameRate: null }));
+    await pane.setInput(videoTab, current);
+    await settle();
 
     const video = pane.element.querySelector("video") as HTMLVideoElement;
     video.getBoundingClientRect = () => ({ left: 0, top: 0, width: 960, height: 540 }) as DOMRect;
@@ -1025,23 +1012,22 @@ describe("videoPane", () => {
   });
 
   it("shows codec and frame rate as Unknown when the header can't be read", async () => {
-    const { pane, release } = videoSetup(true, async () => Promise.reject(new Error("422")));
-    const opening = pane.setInput(videoTab, current);
-    release();
-    await opening;
+    const { pane } = videoSetup(async () => Promise.reject(new Error("422")));
+    await pane.setInput(videoTab, current);
+    await settle();
     expect(rows(pane)).toMatchObject({ "Frame rate": "Unknown", Codec: "Unknown" });
   });
 
   it("takes the overlay down when the clip turns out unplayable", async () => {
-    const { pane, release } = videoSetup();
-    const opening = pane.setInput(videoTab, current);
-    release();
-    await opening;
+    const { pane } = videoSetup();
+    await pane.setInput(videoTab, current);
+    await settle();
 
     const video = pane.element.querySelector("video") as HTMLVideoElement;
     video.getBoundingClientRect = () => ({ left: 0, top: 0, width: 960, height: 540 }) as DOMRect;
     describeLoaded(video, 1920, 1080, 8);
     video.dispatchEvent(new Event("error"));
+    await settle();
     expect((video.nextElementSibling as HTMLElement).hidden).toBe(true);
   });
 
@@ -1050,17 +1036,15 @@ describe("videoPane", () => {
   // so rather than sitting blank.
   it("reports a format this browser can't play, without claiming the file is broken", async () => {
     // A header that gives no size or length either: the rows say so.
-    const { pane, release } = videoSetup(true, async () => clipFormat({ width: null, height: null, duration: null }));
-    const opening = pane.setInput(videoTab, current);
-    release();
-    await opening;
+    const { pane } = videoSetup(async () => clipFormat({ width: null, height: null, duration: null }));
+    await pane.setInput(videoTab, current);
+    await settle();
 
-    const failure = pane.element.querySelector(".editor-video-error") as HTMLElement;
-    expect(failure.hidden).toBe(true);
+    expect(failure(pane)).toBeUndefined();
 
     pane.element.querySelector("video")?.dispatchEvent(new Event("error"));
-    expect(failure.hidden).toBe(false);
-    expect(failure.textContent).toContain("untouched");
+    await settle();
+    expect(failure(pane)).toContain("untouched");
     expect(rows(pane).Dimensions).toBe("Unknown");
     expect(rows(pane).Duration).toBe("Unknown");
     // The header still reads when the picture doesn't.
@@ -1071,18 +1055,18 @@ describe("videoPane", () => {
   // gives up before the header read comes back.
   it("names the codec it can't play, whichever answer comes first", async () => {
     let answer: (format: ClipHeaderResponse) => void = () => {};
-    const { pane, release } = videoSetup(true, () => new Promise((resolve) => (answer = resolve)));
-    const opening = pane.setInput(videoTab, current);
-    release();
-    await opening;
+    const { pane } = videoSetup(() => new Promise((resolve) => (answer = resolve)));
+    await pane.setInput(videoTab, current);
+    await settle();
 
-    const failure = pane.element.querySelector(".editor-video-error") as HTMLElement;
     pane.element.querySelector("video")?.dispatchEvent(new Event("error"));
-    expect(failure.textContent).toContain("can't play this video's format");
+    await settle();
+    expect(failure(pane)).toContain("can't play this video's format");
 
     answer(clipFormat({ codec: "ProRes 422 HQ" }));
     await settle();
-    expect(failure.textContent).toBe("This browser can't play ProRes 422 HQ video. The file itself is untouched.");
+    expect(failure(pane)).toBe("This browser can't play ProRes 422 HQ video. The file itself is untouched.");
+    expect(pane.element.querySelectorAll(".inline-error")).toHaveLength(1);
   });
 
   // A clip the browser can't decode still has the size and length its header
@@ -1090,15 +1074,17 @@ describe("videoPane", () => {
   it("shows the header's size and length for a clip the browser can't play", async () => {
     for (const errorFirst of [true, false]) {
       let answer: (format: ClipHeaderResponse) => void = () => {};
-      const { pane, release } = videoSetup(true, () => new Promise((resolve) => (answer = resolve)));
-      const opening = pane.setInput(videoTab, current);
-      release();
-      await opening;
-      const fail = () => pane.element.querySelector("video")?.dispatchEvent(new Event("error"));
-      if (errorFirst) fail();
+      const { pane } = videoSetup(() => new Promise((resolve) => (answer = resolve)));
+      await pane.setInput(videoTab, current);
+      await settle();
+      const fail = async () => {
+        pane.element.querySelector("video")?.dispatchEvent(new Event("error"));
+        await settle();
+      };
+      if (errorFirst) await fail();
       answer(clipFormat({ codec: "ProRes 4444 XQ", width: 1188, height: 2112, duration: 26.8 }));
       await settle();
-      if (!errorFirst) fail();
+      if (!errorFirst) await fail();
       expect(rows(pane), `error first: ${errorFirst}`).toMatchObject({
         Dimensions: "1188 × 2112px (9:16)",
         Duration: "0:26",
@@ -1111,10 +1097,9 @@ describe("videoPane", () => {
   // tab was switched away from. Removing the element is not enough on its
   // own, so the source is dropped.
   it("stops playback when the tab is switched away from or closed", async () => {
-    const { pane, release } = videoSetup();
-    const opening = pane.setInput(videoTab, current);
-    release();
-    await opening;
+    const { pane } = videoSetup();
+    await pane.setInput(videoTab, current);
+    await settle();
     const video = pane.element.querySelector("video") as HTMLVideoElement;
 
     pane.clearInput();
@@ -1125,16 +1110,12 @@ describe("videoPane", () => {
   });
 
   it("stops the previous clip before showing the next", async () => {
-    const { pane, release } = videoSetup();
-    const first = pane.setInput(videoTab, current);
-    release();
-    await first;
+    const { pane } = videoSetup();
+    await pane.setInput(videoTab, current);
     const firstVideo = pane.element.querySelector("video") as HTMLVideoElement;
     describeLoaded(firstVideo, 1920, 1080, 8);
 
-    const second = pane.setInput({ kind: "video", path: "lib:takes/BR2-FINAL-PAGES-001.mp4" }, current);
-    release();
-    await second;
+    await pane.setInput({ kind: "video", path: "lib:takes/BR2-FINAL-PAGES-001.mp4" }, current);
 
     expect(firstVideo.pause).toHaveBeenCalled();
     expect(firstVideo.hasAttribute("src")).toBe(false);
@@ -1145,10 +1126,9 @@ describe("videoPane", () => {
   });
 
   it("writes nothing once the open went stale", async () => {
-    const { pane, release } = videoSetup();
-    const opening = pane.setInput(videoTab, { isCurrent: () => false });
-    release();
-    await opening;
+    const { pane } = videoSetup();
+    await pane.setInput(videoTab, { isCurrent: () => false });
+    await settle();
 
     describeLoaded(pane.element.querySelector("video") as HTMLVideoElement, 1920, 1080, 8);
     expect(rows(pane).Dimensions).toBe("…");
@@ -1156,45 +1136,46 @@ describe("videoPane", () => {
     expect(hudText(pane)[1]).toBe(" | ");
   });
 
-  // A tab restored after its file was deleted raises the same error event
-  // an undecodable file does; only the HEAD can tell them apart, and it has
-  // the last word even when the element's error arrived first.
-  it("names a missing file as missing, not as a format the browser can't play", async () => {
-    const { pane, release } = videoSetup(false, async () => Promise.reject(new Error("404")));
-    const opening = pane.setInput(videoTab, current);
-    pane.element.querySelector("video")?.dispatchEvent(new Event("error"));
-    release();
-    await opening;
-
-    const failure = pane.element.querySelector(".editor-video-error") as HTMLElement;
-    expect(failure.hidden).toBe(false);
-    expect(failure.textContent).toContain("isn't there");
-    expect(rows(pane).Dimensions).toBe("Unknown");
-    expect(rows(pane).Codec).toBe("Unknown");
+  it("fills its rows with Unknown for a file that has gone", async () => {
+    const { pane } = videoSetup(
+      async () => Promise.reject(new Error("404")),
+      async () => Promise.reject(new ApiError("Not found", 404)),
+    );
+    await pane.setInput(videoTab, current);
+    await settle();
+    expect(rows(pane)).toEqual({
+      Dimensions: "Unknown",
+      Duration: "Unknown",
+      "Frame rate": "Unknown",
+      Codec: "Unknown",
+    });
   });
 
-  // A failed HEAD says nothing about the file, so it is not reported gone.
-  it("treats a failed existence check as present", async () => {
-    const pane = createVideoPane({
-      rawFileUrl: (path) => path,
-      headFile: vi.fn(async () => Promise.reject(new Error("x"))),
-      videoFormat: h264At25,
-      loop: memorySetting(false),
-      volume: memorySetting({ level: 1, muted: false }),
-      views: memoryViews().views,
-      contextMenu: fakeContextMenu(),
+  // A connection that drops or a drive unplugged under a clip already playing.
+  it("asks what became of a clip that stops partway, not only of one that never started", async () => {
+    let away = false;
+    const { pane, fileSize } = videoSetup(h264At25, async () => {
+      if (away) throw new ApiError("This library's folder can't be reached right now.", 503);
+      return 3686;
     });
     await pane.setInput(videoTab, current);
-    expect((pane.element.querySelector(".editor-video-error") as HTMLElement).hidden).toBe(true);
-    expect(pane.element.querySelector(".media-hud-bar:last-child > :last-child")?.textContent).toBe("");
+    const video = pane.element.querySelector("video") as HTMLVideoElement;
+    describeLoaded(video, 1920, 1080, 8);
+    await settle();
+    expect(failure(pane)).toBeUndefined();
+
+    away = true;
+    video.dispatchEvent(new Event("error"));
+    await settle();
+    expect(failure(pane)).toBe("This library's folder can't be reached right now.");
+    expect(fileSize).toHaveBeenCalledTimes(2);
   });
 
   // The menu every media file's ⋮ opens, which knows its own tab.
   it("opens the media menu for the tab's file, and closes it from the same button", async () => {
-    const { pane, contextMenu, release } = videoSetup();
-    const opening = pane.setInput(videoTab, current);
-    release();
-    await opening;
+    const { pane, contextMenu } = videoSetup();
+    await pane.setInput(videoTab, current);
+    await settle();
     const more = pane.element.querySelector(".video-player-more") as HTMLButtonElement;
 
     more.click();
@@ -1214,10 +1195,9 @@ describe("videoPane", () => {
   // a key on one of its buttons is the button's.
   it("plays, counts and marks from the keyboard while the pane has focus", async () => {
     HTMLMediaElement.prototype.play = vi.fn(() => Promise.resolve());
-    const { pane, release } = videoSetup();
-    const opening = pane.setInput(videoTab, current);
-    release();
-    await opening;
+    const { pane } = videoSetup();
+    await pane.setInput(videoTab, current);
+    await settle();
     await settle();
     const video = pane.element.querySelector("video") as HTMLVideoElement;
     describeLoaded(video, 1920, 1080, 8);
@@ -1246,13 +1226,9 @@ describe("videoPane", () => {
 
     // Session only: the range is back when the tab is.
     const inAndOut = () => pane.element.querySelector(".video-player-range-toggle") as HTMLElement;
-    const away = pane.setInput({ kind: "video", path: "lib:takes/BR2-FINAL-PAGES-001.mp4" }, current);
-    release();
-    await away;
+    await pane.setInput({ kind: "video", path: "lib:takes/BR2-FINAL-PAGES-001.mp4" }, current);
     expect(inAndOut().getAttribute("aria-disabled")).toBe("true");
-    const back = pane.setInput(videoTab, current);
-    release();
-    await back;
+    await pane.setInput(videoTab, current);
     expect(inAndOut().getAttribute("aria-pressed")).toBe("true");
   });
 
@@ -1262,10 +1238,10 @@ describe("videoPane", () => {
   });
 });
 
-function audioSetup(format: AudioFormatResponse) {
+function audioSetup(format: AudioFormatResponse, size: (path: string) => Promise<number | undefined> = sized) {
   const pane = createAudioPane({
     rawFileUrl: (path) => `/raw?path=${path}`,
-    headFile: sized,
+    fileSize: size,
     audioFormat: async () => format,
     waveform: async () => undefined,
     loop: memorySetting(false),
@@ -1304,5 +1280,112 @@ describe("audioPane", () => {
     await settle();
     expect(Object.keys(rows(pane))).toEqual(["Duration", "Codec", "Sample rate", "Bit depth", "Channels", "Bitrate"]);
     expect(rows(pane)).toMatchObject({ Codec: "FLAC", "Bit depth": "24 bits" });
+  });
+});
+
+// The three panes ask one check why a file doesn't show: the element's error
+// is the same whatever the reason.
+describe("a file that doesn't show", () => {
+  const AWAY = "This library's folder can't be reached right now.";
+  const mp3 = { codec: "MP3", duration: 222.4, sampleRate: 44_100, bitDepth: null, channels: 2, bitrate: 320_000 };
+  type Size = () => Promise<number | undefined>;
+  const KINDS = [
+    {
+      tab: { kind: "image" as const, path: "lib:takes/frame.png" },
+      pane: (size: Size) => setup(size).pane,
+      undecodable: "This browser can't show this image. The file may be damaged, or not the format its name says.",
+    },
+    {
+      tab: { kind: "video" as const, path: "lib:takes/one.mp4" },
+      pane: (size: Size) => videoSetup(h264At25, size).pane,
+      undecodable: "This browser can't play H.264 video. The file itself is untouched.",
+    },
+    {
+      tab: { kind: "audio" as const, path: "lib:takes/one.mp3" },
+      pane: (size: Size) => audioSetup(mp3, size),
+      undecodable: "This browser can't play MP3 audio. The file itself is untouched.",
+    },
+  ];
+  const refuse = (error: Error) => async () => Promise.reject(error);
+  const fail = async (pane: EditorPane) => {
+    pane.element.querySelector("img, video, audio")?.dispatchEvent(new Event("error"));
+    await settle();
+  };
+
+  it.each(KINDS)("says what became of $tab.path, or that this browser can't show it", async ({ tab, ...kind }) => {
+    const reasons: [Size, string][] = [
+      [refuse(new ApiError("Not found", 404)), "This file isn't there any more. It may have been moved or deleted."],
+      [refuse(new ApiError(AWAY, 503)), AWAY],
+      [refuse(new TypeError("Failed to fetch")), "Pragma isn't answering."],
+      [sized, kind.undecodable],
+    ];
+    for (const [size, reason] of reasons) {
+      const pane = kind.pane(size);
+      await pane.setInput(tab, current);
+      await fail(pane);
+      expect(failure(pane)).toBe(reason);
+      expect(pane.element.querySelectorAll(".inline-error"), reason).toHaveLength(1);
+      pane.dispose();
+    }
+  });
+
+  // An answer that never came is no news of a file the element shows, where a
+  // refusal is: the rest of a clip can't be read either.
+  it.each(KINDS)("takes a refusal alone as news of $tab.path, and no answer as none", async ({ tab, ...kind }) => {
+    const unanswered = kind.pane(refuse(new TypeError("Failed to fetch")));
+    await unanswered.setInput(tab, current);
+    await settle();
+    expect(failure(unanswered)).toBeUndefined();
+
+    const refused = kind.pane(refuse(new ApiError(AWAY, 503)));
+    await refused.setInput(tab, current);
+    await settle();
+    expect(failure(refused)).toBe(AWAY);
+  });
+
+  // Drawn again, the same card would be read out again.
+  it.each(KINDS)("says once that $tab.path can't be read, however many reads say so", async ({ tab, ...kind }) => {
+    const pane = kind.pane(refuse(new ApiError(AWAY, 503)));
+    const opening = pane.setInput(tab, current);
+    const media = pane.element.querySelector("img, video, audio") as HTMLElement;
+    await opening;
+    await settle();
+    const card = pane.element.querySelector(".inline-error");
+    media.dispatchEvent(new Event("error"));
+    await settle();
+    expect(pane.element.querySelector(".inline-error")).toBe(card);
+    expect(card?.textContent).toBe(AWAY);
+  });
+
+  it.each(KINDS)("says nothing of $tab.path to a pane that has moved on", async ({ tab, ...kind }) => {
+    const size = vi.fn(refuse(new ApiError(AWAY, 503)));
+    const pane = kind.pane(size);
+    let isCurrent = true;
+    await pane.setInput(tab, { isCurrent: () => isCurrent });
+    isCurrent = false;
+    await fail(pane);
+    expect(failure(pane)).toBeUndefined();
+    expect(size).toHaveBeenCalledTimes(1);
+  });
+
+  it("puts the reason in a picture's place, until the next picture shows", async () => {
+    let size: Size = refuse(new ApiError("Not found", 404));
+    const { pane, guides, contextMenu } = setup(() => size());
+    await pane.setInput(tab, current);
+    await fail(pane);
+    expect(pane.element.querySelector("img")).toBeNull();
+    expect(rows(pane).Dimensions).toBe("Unknown");
+    // No picture is there to lay guides over, or to open a menu on.
+    const kept = guides.get();
+    pane.element.dispatchEvent(new KeyboardEvent("keydown", { key: "g", cancelable: true }));
+    expect(guides.get()).toEqual(kept);
+    rightClick(pane.element.querySelector(".inline-error") as HTMLElement);
+    expect(contextMenu.opened).toHaveLength(0);
+
+    size = sized;
+    await pane.setInput({ kind: "image", path: "art/back.png" }, current);
+    await settle();
+    expect(failure(pane)).toBeUndefined();
+    expect(pane.element.querySelector("img")?.getAttribute("src")).toBe("/raw?path=art/back.png");
   });
 });

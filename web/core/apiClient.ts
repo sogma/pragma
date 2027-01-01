@@ -338,6 +338,16 @@ export function requestFailure(error: unknown): string {
   return error instanceof ApiError ? error.message : "Pragma isn't answering.";
 }
 
+export const FILE_GONE = "This file isn't there any more. It may have been moved or deleted.";
+
+/** What stopped a file's read, in words for the user. The server's bare "Not
+ * found" is its word for nothing at the path. Any other refusal, such as a
+ * library's folder out of reach, says more in its own words. */
+export function fileFailure(error: unknown): string {
+  const gone = error instanceof ApiError && error.status === 404 && error.message === "Not found";
+  return gone ? FILE_GONE : requestFailure(error);
+}
+
 interface ApiRequestOptions {
   method?: string;
   // Serialized as the JSON body. A call that sends raw bytes builds its own
@@ -1226,11 +1236,9 @@ export function trashRawUrl(name: string): string {
   return `/api/space/trash/raw?name=${encodeURIComponent(name)}`;
 }
 
-/** What the media panes read of a file, for one at the top of the trash. */
+/** What the media and PDF panes read of a file at the top of the trash. */
 export const trashMediaReads = {
-  rawFileUrl: trashRawUrl,
-  fetchFile: (name: string): Promise<Response> => spaceFetch(trashRawUrl(name)),
-  headFile: (name: string): Promise<Response> => spaceFetch(trashRawUrl(name), { method: "HEAD" }),
+  ...bytesReads(trashRawUrl),
   pixelFormat: (name: string): Promise<PixelFormatResponse> =>
     request<PixelFormatResponse>(`/api/space/trash/pixel-format?name=${encodeURIComponent(name)}`, {
       fallback: "Header read failed",
@@ -1628,23 +1636,42 @@ export function rawFilePath(url: URL): string | undefined {
   return url.pathname === "/api/file/raw" ? (url.searchParams.get("path") ?? undefined) : undefined;
 }
 
-// The two raw-bytes /api/file/raw calls — a GET for the image pane's drag/
-// drop-picker preview (wants the actual Blob) and a HEAD for the image
-// pane's Size row (wants only the content-length header, not the body).
-// Same URL-building either way, so callers pick the verb they need rather
-// than this wrapper picking one for them.
+/** The reply whatever its status, for a caller with its own words for a
+ * failure. */
 export async function fetchFileRaw(path: string): Promise<Response> {
   return spaceFetch(rawFileUrl(path));
 }
+
+// What a tab reads of a file's bytes, from the address `urlOf` gives its path.
+// A refusal throws the server's words, which the tab shows.
+function bytesReads(urlOf: (path: string) => string) {
+  async function fetchFile(path: string): Promise<Response> {
+    const response = await spaceFetch(urlOf(path));
+    if (!response.ok) throw await readError(response, { fallback: "Couldn't read the file" });
+    return response;
+  }
+  return {
+    rawFileUrl: urlOf,
+    fetchFile,
+    /** Undefined where the answer names no size. A refused HEAD carries no
+     * words, so a GET asks for them. */
+    async fileSize(path: string): Promise<number | undefined> {
+      const head = await spaceFetch(urlOf(path), { method: "HEAD" });
+      const { body, headers } = head.ok ? head : await fetchFile(path);
+      void body?.cancel();
+      const length = headers.get("content-length");
+      return length === null ? undefined : Number(length);
+    },
+  };
+}
+
+/** What the media, PDF and LUT panes read of a file's bytes. */
+export const mediaReads = bytesReads(rawFileUrl);
 
 /** A LUT file's bytes: one's by its rooted path, or one Pragma ships by its
  * address. */
 export async function fetchLutRaw(path: string): Promise<Response> {
   return isPragmaLut(path) ? spaceFetch(`/api/luts/raw?path=${encodeURIComponent(path)}`) : fetchFileRaw(path);
-}
-
-export async function headFileRaw(path: string): Promise<Response> {
-  return spaceFetch(rawFileUrl(path), { method: "HEAD" });
 }
 
 // A raster image as a canvas draws its layer: its first frame when it moves.

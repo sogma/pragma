@@ -12,14 +12,14 @@ import { basenameOf } from "../../../src/protocol/rootedPath.ts";
 import { rasterImageMediaTypeForPath } from "../../../src/protocol/types.ts";
 import type { Waveform } from "../../../src/protocol/waveform.ts";
 import {
+  ApiError,
   type ClipHeaderResponse,
-  fetchFileRaw,
+  fileFailure,
   getAudioFormat,
   getPixelFormat,
   getVideoFormat,
-  headFileRaw,
+  mediaReads,
   type PixelFormatResponse,
-  rawFileUrl,
   trashMediaReads,
 } from "../../core/apiClient.ts";
 import { wireEntryDrag } from "../../core/paths.ts";
@@ -35,6 +35,7 @@ import {
   must,
   prepareMetaRows,
 } from "../../lib/dom.ts";
+import { createInlineError } from "../../lib/inlineError.ts";
 import { createLevelMeter, type LevelMeter } from "../../lib/levelMeter.ts";
 import {
   audioDetailRows,
@@ -44,6 +45,7 @@ import {
   pictureDetailRows,
   pixelFormatRows,
   pixelFormatText,
+  undecodableText,
 } from "../../lib/mediaDetails.ts";
 import {
   fitHud,
@@ -65,18 +67,17 @@ import { toggleLook } from "../../lib/videoLut.ts";
 import { createVideoPlayer, type LoopChoice, type VideoPlayer, type VolumeChoice } from "../../lib/videoPlayer.ts";
 import { createWaveformView, type LanesChoice, type WaveformView } from "../../lib/waveformView.ts";
 import { contextView } from "../../services/contextPicks.ts";
-import type { EditorPane, EditorPaneDescriptor } from "../../services/editorPanes.ts";
+import type { EditorPane, EditorPaneDescriptor, OpenContext } from "../../services/editorPanes.ts";
 import type { ContextMenuService } from "../../services/menus.ts";
 import { audioChannels, videoLoop, videoVolume } from "../../services/settings.ts";
 import { type BadgeMenus, badgeMenus, moreOptionsMenu, TRASH_MEDIA_MENU } from "../../services/videoMenu.ts";
 import { audioWaveforms, makeWaveform } from "../../services/waveforms.ts";
 
 export interface MediaPaneDeps {
-  // The raw-file route: a `src` for the bytes, and a HEAD against the same
-  // URL — its Content-Length is the size an overlay shows, and it tells a
-  // file that is gone from one the player cannot decode.
+  // The raw-file route: a `src` for the bytes, and their number, which the
+  // overlay shows. Asking it of a file that can't be read rejects with why.
   rawFileUrl: (path: string) => string;
-  headFile: (path: string) => Promise<Response>;
+  fileSize: (path: string) => Promise<number | undefined>;
   /** For a file no operation takes by its path, as one in the trash, whose
    * name the reads above take in its place: the ⋮ opens `menu`, and nothing
    * drags the file or keeps its In/Out range. Anything acting on the path
@@ -123,16 +124,53 @@ export interface AudioPaneDeps extends MediaPaneDeps {
 
 const CHROME = { toolbar: false, readingView: false, statusbar: true, actions: [] } as const;
 
-/** A HEAD against the URL the element already points at: whether the file
- * is there at all — the one thing the element's own error event cannot tell
- * apart from bytes it cannot decode. A network failure is no answer, which
- * counts as there: it says nothing about the file. */
-async function headOf(deps: MediaPaneDeps, path: string): Promise<Response | undefined> {
-  try {
-    return await deps.headFile(path);
-  } catch {
-    return undefined;
-  }
+interface ShownFile {
+  /** The element the file shows in. */
+  media: HTMLElement;
+  /** Takes the file's size, for the overlay. */
+  sized(text: string): void;
+  codec?(): string | null | undefined;
+  /** Puts up the card saying why the file doesn't show. */
+  failed(card: HTMLElement): void;
+}
+
+/** Reads the size of the file `media` shows, and says why it doesn't show.
+ *
+ * An element fails alike for a file that has gone, a folder out of reach and
+ * bytes it can't decode, so its error asks for the size again, and only a file
+ * that is there is called undecodable. An answer that never comes is no news
+ * while the element is fine: it may hold all it needs. */
+function watchFile(deps: MediaPaneDeps, path: string, ctx: OpenContext, shown: ShownFile): { redraw(): void } {
+  let card: HTMLElement | undefined;
+  let reason: (() => string) | undefined;
+  // The same card drawn again would be read out again.
+  const redraw = () => {
+    if (!reason || card?.textContent === reason()) return;
+    const drawn = createInlineError({ message: reason() });
+    if (card) card.replaceWith(drawn);
+    else shown.failed(drawn);
+    card = drawn;
+  };
+  const read = (failed: boolean) => {
+    if (!ctx.isCurrent()) return;
+    deps.fileSize(path).then(
+      (bytes) => {
+        if (!ctx.isCurrent()) return;
+        if (bytes !== undefined) shown.sized(formatFileSize(bytes));
+        if (!failed) return;
+        reason = () => undecodableText(path, shown.codec?.());
+        redraw();
+      },
+      (error: unknown) => {
+        if (!ctx.isCurrent() || !(failed || error instanceof ApiError)) return;
+        reason = () => fileFailure(error);
+        redraw();
+      },
+    );
+  };
+  shown.media.addEventListener("error", () => read(true));
+  read(false);
+  return { redraw };
 }
 
 // The routes are bound here, not handed in by the bootstrap: they are all
@@ -140,10 +178,8 @@ async function headOf(deps: MediaPaneDeps, path: string): Promise<Response | und
 // deps, for tests.
 function imageDeps(contextMenu: ContextMenuService): ImagePaneDeps {
   return {
-    rawFileUrl,
-    headFile: headFileRaw,
+    ...mediaReads,
     pixelFormat: getPixelFormat,
-    fetchFile: fetchFileRaw,
     views: contextView,
     contextMenu,
   };
@@ -151,8 +187,7 @@ function imageDeps(contextMenu: ContextMenuService): ImagePaneDeps {
 
 function videoDeps(contextMenu: ContextMenuService): VideoPaneDeps {
   return {
-    rawFileUrl,
-    headFile: headFileRaw,
+    ...mediaReads,
     videoFormat: getVideoFormat,
     loop: videoLoop,
     volume: videoVolume,
@@ -168,8 +203,7 @@ export function imagePane(contextMenu: ContextMenuService): EditorPaneDescriptor
 
 function audioDeps(contextMenu: ContextMenuService): AudioPaneDeps {
   return {
-    rawFileUrl,
-    headFile: headFileRaw,
+    ...mediaReads,
     audioFormat: getAudioFormat,
     waveform: (path) => audioWaveforms().load(path),
     loop: videoLoop,
@@ -421,15 +455,20 @@ export function createImagePane(deps: ImagePaneDeps): EditorPane {
       const showFacts = () => {
         hud.details.textContent = [facts.pixels, facts.size].filter(Boolean).join(" · ");
       };
-      deps.headFile(tab.path).then(
-        (response) => {
-          const length = response.headers.get("content-length");
-          if (!ctx.isCurrent() || !response.ok || length === null) return;
-          facts.size = formatFileSize(Number(length));
+      watchFile(deps, tab.path, ctx, {
+        media: img,
+        sized(text) {
+          facts.size = text;
           showFacts();
         },
-        () => {},
-      );
+        // In the picture's place, which has nothing to show.
+        failed(card) {
+          shown = undefined;
+          scroller.replaceChildren(card);
+          const dimensions = values.get("Dimensions");
+          if (dimensions) dimensions.textContent = "Unknown";
+        },
+      });
 
       if (!raster) return;
       const fillPixelRows = (format: PixelFormatResponse | null) => {
@@ -558,27 +597,11 @@ export function createVideoPane(deps: VideoPaneDeps): EditorPane {
       frame.append(player.element);
       element.append(frame);
 
-      // An extension names a container, never a codec, so a file the tree
-      // lists and the route serves can still be undecodable here — ProRes
-      // or HEVC inside a `.mov` is the ordinary case, not an exotic one.
-      // Saying so beats a blank player, and the codec, once the header read
-      // names it, goes into the message: it is the reason.
-      //
-      // The element's error event says the same for a file that is simply
-      // gone (a tab restored after the file was deleted), so the HEAD below
-      // gets the last word on which of the two it was.
-      const failure = document.createElement("p");
-      failure.className = "editor-video-error inline-error";
-      failure.hidden = true;
-      element.append(failure);
-      let codec: string | null = null;
-      let unplayable = false;
-      const unplayableText = () =>
-        `This browser can't play ${codec ? `${codec} video` : "this video's format"}. The file itself is untouched.`;
       // The codec and frame rate come from the header, which reads fine when
       // the picture doesn't; so do the size and length of a clip the browser
       // can't decode, whichever of the two answers comes first.
       let header: ClipHeaderResponse | undefined;
+      let failed = false;
       const fromHeader = () => {
         const dimensions = values.get("Dimensions");
         const duration = values.get("Duration");
@@ -588,10 +611,19 @@ export function createVideoPane(deps: VideoPaneDeps): EditorPane {
         }
         if (duration) duration.textContent = header?.duration ? formatDuration(header.duration) : "Unknown";
       };
-      const dash = () => {
-        fromHeader();
-        hud.root.hidden = true;
-      };
+      const file = watchFile(deps, tab.path, ctx, {
+        media: video,
+        sized: (text) => {
+          size.textContent = text;
+        },
+        codec: () => header?.codec,
+        failed(card) {
+          failed = true;
+          fromHeader();
+          hud.root.hidden = true;
+          element.append(card);
+        },
+      });
 
       video.addEventListener("loadedmetadata", () => {
         if (!ctx.isCurrent()) return; // the pane moved on before the header arrived
@@ -609,27 +641,19 @@ export function createVideoPane(deps: VideoPaneDeps): EditorPane {
       // Measured again as the overlay is about to show, so facts that
       // arrived since can't leave the guides switch over one.
       video.addEventListener("pointerenter", place);
-      video.addEventListener("error", () => {
-        if (!ctx.isCurrent() || !failure.hidden) return;
-        unplayable = true;
-        failure.textContent = unplayableText();
-        failure.hidden = false;
-        dash();
-      });
 
       const frameRate = values.get("Frame rate");
       const codecRow = values.get("Codec");
       deps.videoFormat(tab.path).then(
         (format) => {
           if (!ctx.isCurrent()) return;
-          codec = format.codec;
           header = format;
-          if (unplayable) fromHeader();
+          if (failed) fromHeader();
+          file.redraw();
           player?.setFrameRate(format.frameRate);
           if (codecRow) codecRow.textContent = format.codec ?? "Unknown";
           if (frameRate) frameRate.textContent = formatFrameRate(format) ?? "Unknown";
           hud.details.textContent = clipFormatText(format);
-          if (unplayable) failure.textContent = unplayableText();
           for (const row of clipDetailRows(format)) appendMetaRow(details.body, row.label, row.value);
         },
         () => {
@@ -638,17 +662,6 @@ export function createVideoPane(deps: VideoPaneDeps): EditorPane {
           if (frameRate) frameRate.textContent = "Unknown";
         },
       );
-
-      const head = await headOf(deps, tab.path);
-      if (!ctx.isCurrent()) return;
-      const length = head?.ok ? head.headers.get("content-length") : null;
-      if (length !== null) size.textContent = formatFileSize(Number(length));
-      if (head && !head.ok) {
-        unplayable = false;
-        failure.textContent = "This file isn't there any more. It may have been moved or deleted.";
-        failure.hidden = false;
-        dash();
-      }
     },
     clearInput: () => {
       stop();
@@ -768,11 +781,15 @@ export function createAudioPane(deps: AudioPaneDeps): EditorPane {
       body.append(waveform.element, shown.element, audio);
       element.append(mediaFrame(body, hud, "editor-audio-stage has-bands has-mat"));
 
-      const failure = document.createElement("p");
-      failure.className = "editor-audio-error inline-error";
-      failure.hidden = true;
-      element.append(failure);
       let codec: string | null = null;
+      const file = watchFile(deps, tab.path, ctx, {
+        media: audio,
+        sized: (text) => {
+          size.textContent = text;
+        },
+        codec: () => codec,
+        failed: (card) => element.append(card),
+      });
       // Each placeholder row takes the header's value, or goes where the
       // format has no such fact.
       const showHeaderRows = (format: AudioFormatResponse | undefined) => {
@@ -784,16 +801,9 @@ export function createAudioPane(deps: AudioPaneDeps): EditorPane {
           else cell.textContent = value;
         }
       };
-      const unplayableText = () =>
-        `This browser can't play ${codec ? `${codec} audio` : "this audio's format"}. The file itself is untouched.`;
       audio.addEventListener("loadedmetadata", () => {
         const duration = values.get("Duration");
         if (ctx.isCurrent() && duration) duration.textContent = formatDuration(audio.duration);
-      });
-      audio.addEventListener("error", () => {
-        if (!ctx.isCurrent() || !failure.hidden) return;
-        failure.textContent = unplayableText();
-        failure.hidden = false;
       });
 
       deps.audioFormat(tab.path).then(
@@ -807,7 +817,7 @@ export function createAudioPane(deps: AudioPaneDeps): EditorPane {
             duration.textContent = format.duration ? formatDuration(format.duration) : "Unknown";
           }
           showHeaderRows(format);
-          if (!failure.hidden) failure.textContent = unplayableText();
+          file.redraw();
         },
         () => {
           if (ctx.isCurrent()) showHeaderRows(undefined);
@@ -822,15 +832,6 @@ export function createAudioPane(deps: AudioPaneDeps): EditorPane {
           if (ctx.isCurrent() && wave === waveform) waveform.show("none");
         },
       );
-
-      const head = await headOf(deps, tab.path);
-      if (!ctx.isCurrent()) return;
-      const length = head?.ok ? head.headers.get("content-length") : null;
-      if (length !== null) size.textContent = formatFileSize(Number(length));
-      if (head && !head.ok) {
-        failure.textContent = "This file isn't there any more. It may have been moved or deleted.";
-        failure.hidden = false;
-      }
     },
     clearInput: () => {
       stop();

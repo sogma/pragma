@@ -2,12 +2,13 @@
 import { EditorView } from "@codemirror/view";
 import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from "vitest";
 import type { GalleryLayout } from "../../../../src/protocol/api.ts";
-import type {
-  FileResponse,
-  FolderEntry,
-  FolderOrder,
-  TableFileResponse,
-  TextFileResponse,
+import {
+  ApiError,
+  type FileResponse,
+  type FolderEntry,
+  type FolderOrder,
+  type TableFileResponse,
+  type TextFileResponse,
 } from "../../../../web/core/apiClient.ts";
 import {
   CHAT_IMAGE_DRAG_TYPE,
@@ -2130,10 +2131,13 @@ describe("the gallery pane", () => {
     });
   });
 
-  it("says why a folder couldn't be listed", async () => {
-    const { pane } = setup([], { listFolder: vi.fn(async () => Promise.reject(new Error("Not found"))) });
+  it.each([
+    [new ApiError("Not found", 404), "Not found"],
+    [new TypeError("Failed to fetch"), "Pragma isn't answering."],
+  ])("says why a folder couldn't be listed: %s", async (error, words) => {
+    const { pane } = setup([], { listFolder: vi.fn(async () => Promise.reject(error)) });
     await open(pane);
-    expect(pane.element.querySelector(".gallery-status")?.textContent).toBe("Not found");
+    expect(pane.element.querySelector(".gallery-status")?.textContent).toBe(words);
     expect(tiles(pane)).toHaveLength(0);
   });
 

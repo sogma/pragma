@@ -107,7 +107,7 @@ import { type ClipHeader, readClipHeader, UnreadableVideoFormat } from "../video
 import type { WaveformFacts } from "../waveformStore.ts";
 import { withoutContentView } from "../workArea/contentView.ts";
 import { editorSelection, saveEditorFile } from "../workArea/editorSandbox.ts";
-import type { RouteContext } from "./shared.ts";
+import { type RouteContext, unreachableFolder } from "./shared.ts";
 
 const spacePath = z.string().refine((value) => !hasPathScheme(value) && !value.includes("\0"));
 const relatedRequest: z.ZodType<RelatedPassagesRequest> = z.strictObject({
@@ -651,7 +651,7 @@ export function mountFileRoutes(
     // than anywhere downstream having to know libraries exist.
     const write = c.req.method === "PUT";
     const resolved = resolveRootedPath(spaceRoot, relativePath, write ? "write" : "read");
-    const { filePath, rooted, rootDir } = resolved;
+    const { filePath, rooted } = resolved;
     const inSpace = !isLibraryRoot(rooted.root);
 
     if (c.req.method === "GET") {
@@ -674,15 +674,12 @@ export function mountFileRoutes(
         if (error.code === "ENOENT") return undefined;
         throw error;
       });
+      // With the folder it is in away, the blank document a missing Table,
+      // Class, Applet or Flow reads as would pass for the file's own.
+      const away = bytes === undefined ? unreachableFolder(spaceRoot, relativePath) : undefined;
+      if (away !== undefined) return c.text(away, 503);
       if (bytes === undefined && c.req.query("kept") !== undefined) {
         return c.text("it isn't in the space, or it's waiting for your review", 404);
-      }
-      // A library's folder is missing while its drive is unplugged. Nothing
-      // is known about the file then: a 404 empties the tab showing it, and
-      // the blank document a missing Table, Class, Applet or Flow reads as
-      // would pass for the file's own.
-      if (bytes === undefined && !contentFiles.exists(rootDir)) {
-        return c.text(`This ${inSpace ? "space" : "library"}'s folder can't be reached right now.`, 503);
       }
       const revision = pending ?? revisionOf(bytes ?? "");
       const text = bytes?.toString("utf8") ?? "";

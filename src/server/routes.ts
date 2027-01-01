@@ -92,7 +92,7 @@ export function createSpaceApiRoutes(
   const app = new Hono();
   // An empty body, so a miss says nothing beyond "no such route".
   app.notFound((c) => c.body(null, 404));
-  app.onError(answerError);
+  app.onError((error, c) => answerError(error, c, spaceRoot));
   const space = revisionOf(spaceRoot);
   app.use(async (c, next) => {
     const expected = c.req.header(SPACE_HEADER);

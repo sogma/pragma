@@ -362,6 +362,25 @@ describe("the history routes", () => {
     expect(await answer.json()).toEqual({ content: "g1" });
   });
 
+  it("says the space's folder is away rather than that a version's file is gone", async () => {
+    const skill = ".agents/skills/review/SKILL.md";
+    const root = await space({ "note.md": "one", [skill]: "one" });
+    for (const name of ["note.md", skill]) {
+      await writeDocument(root, path.join(root, name), "two", { source: "flow" });
+    }
+    const app = spaceRoutes(createServedSpace(root), { ownMachine: true })();
+    const read = async (name: string) => {
+      const [version] = await historyVersions(root, name);
+      const answer = await app.request(`/api/history/version?path=${name}&id=${version.id}`);
+      return [answer.status, await answer.text()];
+    };
+    for (const name of ["note.md", skill]) expect((await read(name))[0]).toBe(200);
+    await rm(root, { recursive: true });
+    for (const name of ["note.md", skill]) {
+      expect(await read(name)).toEqual([503, "This space's folder can't be reached right now."]);
+    }
+  });
+
   it("keeps a version for a save through the file route, and clears them all", async () => {
     const root = await space({ "note.md": "before" });
     const saved = await request(root, "/api/file?path=note.md", {

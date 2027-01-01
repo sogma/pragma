@@ -1,12 +1,12 @@
 // A LUT's tab: a test strip as it is and through the LUT, with the LUT's
 // facts in the Info tab.
 import { type Lut, type LutFile, type LutRead, lookUp, readLutFile } from "../../../src/protocol/lutFile.ts";
-import { fetchFileRaw } from "../../core/apiClient.ts";
+import { fileFailure, mediaReads } from "../../core/apiClient.ts";
 import { appendMetaRow, createInspectorSection } from "../../lib/dom.ts";
 import type { EditorPane, EditorPaneDescriptor } from "../../services/editorPanes.ts";
 
 export interface LutPaneDeps {
-  /** A GET against the raw-file route. */
+  /** A GET against the raw-file route, which rejects with a refusal's reason. */
   fetchFile(path: string): Promise<Response>;
 }
 
@@ -15,7 +15,7 @@ const CHROME = { toolbar: false, readingView: false, statusbar: true, actions: [
 // The route is bound here, not handed in by the bootstrap; the factory still
 // takes it, for tests.
 export function lutPane(): EditorPaneDescriptor {
-  return { kind: "lut", chrome: CHROME, create: () => createLutPane({ fetchFile: fetchFileRaw }) };
+  return { kind: "lut", chrome: CHROME, create: () => createLutPane(mediaReads) };
 }
 
 /** The test strip's size in pixels: four times as wide as it is tall. */
@@ -139,11 +139,13 @@ export function createLutPane(deps: LutPaneDeps): EditorPane {
   }
 
   async function read(path: string): Promise<LutRead> {
-    const response = await deps.fetchFile(path).catch(() => undefined);
-    if (response?.status === 404)
-      return { problem: "This file isn't there any more. It may have been moved or deleted." };
-    const text = response?.ok ? await response.text().catch(() => undefined) : undefined;
-    return text === undefined ? { problem: "This LUT couldn't be loaded." } : readLutFile(text);
+    let text: string;
+    try {
+      text = await (await deps.fetchFile(path)).text();
+    } catch (error) {
+      return { problem: fileFailure(error) };
+    }
+    return readLutFile(text);
   }
 
   return {

@@ -1,5 +1,6 @@
 // @vitest-environment jsdom
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { ApiError } from "../../../../web/core/apiClient.ts";
 import { createCommands } from "../../../../web/services/commands.ts";
 import { COMMAND_PALETTE, createMenus } from "../../../../web/services/menus.ts";
 import { type PdfZoom, pdfAdaptToTheme } from "../../../../web/services/settings.ts";
@@ -16,12 +17,7 @@ const RUNTIME = {
 };
 const PDF_BYTES = [0x25, 0x50, 0x44, 0x46, 0x2d];
 
-const fileResponse = (status = 200) =>
-  ({
-    ok: status === 200,
-    status,
-    arrayBuffer: async () => new Uint8Array(PDF_BYTES).buffer,
-  }) as Response;
+const fileResponse = () => ({ arrayBuffer: async () => new Uint8Array(PDF_BYTES).buffer }) as Response;
 
 function setup(overrides: Partial<PdfPaneDeps> = {}) {
   const deps: PdfPaneDeps = {
@@ -166,13 +162,98 @@ describe("the PDF pane", () => {
     expect(deps.reportReadout).toHaveBeenLastCalledWith("1 of 1");
   });
 
-  it("says when the file has gone", async () => {
-    const { pane, sent } = setup({ fetchFile: vi.fn(async () => fileResponse(404)) });
+  it.each([
+    [new ApiError("Not found", 404), "This file isn't there any more. It may have been moved or deleted."],
+    [
+      new ApiError("This library's folder can't be reached right now.", 503),
+      "This library's folder can't be reached right now.",
+    ],
+    [new TypeError("Failed to fetch"), "Pragma isn't answering."],
+  ])("says why the file can't be read: %s", async (error, words) => {
+    const { pane, sent } = setup({ fetchFile: vi.fn(async () => Promise.reject(error)) });
     await pane.setInput(tab, current);
     const message = pane.element.querySelector<HTMLElement>(".editor-pdf-message");
     expect(message?.hidden).toBe(false);
-    expect(message?.textContent).toContain("isn't there any more");
+    expect(message?.textContent).toBe(words);
     expect(sent("open")).toHaveLength(0);
+  });
+
+  it("says nothing of a file the pane has moved on from", async () => {
+    let shown = true;
+    const fetchFile = async () => {
+      shown = false;
+      throw new TypeError("Failed to fetch");
+    };
+    const { pane } = setup({ fetchFile });
+    await pane.setInput(tab, { isCurrent: () => shown });
+    expect(shown).toBe(false);
+    expect(pane.element.querySelector<HTMLElement>(".editor-pdf-message")?.hidden).toBe(true);
+  });
+
+  // With Pragma stopped, neither the file nor PDF.js can be read, and the
+  // two fail in either order.
+  it.each(["file", "viewer"])(
+    "says why the file can't be read over the viewer's own failure, the %s's first",
+    async (first) => {
+      const unanswered = async () => Promise.reject(new TypeError("Failed to fetch"));
+      const { pane, send } = setup({ fetchFile: vi.fn(unanswered), loadRuntime: vi.fn(unanswered) });
+      const message = pane.element.querySelector<HTMLElement>(".editor-pdf-message");
+      if (first === "viewer") {
+        send({ type: "ready" });
+        await tick();
+        expect(message?.textContent).toBe("The PDF viewer couldn't be loaded.");
+      }
+      await pane.setInput(tab, current);
+      send({ type: "ready" });
+      await tick();
+      expect(message?.textContent).toBe("Pragma isn't answering.");
+    },
+  );
+
+  // The frame asks for PDF.js only as it loads, and a next PDF doesn't
+  // reload it.
+  it("hands PDF.js over with the next document after it couldn't be loaded", async () => {
+    const loadRuntime = vi.fn(async () => RUNTIME);
+    loadRuntime.mockRejectedValueOnce(new TypeError("Failed to fetch"));
+    const { pane, send, sent } = setup({ loadRuntime });
+    const message = pane.element.querySelector<HTMLElement>(".editor-pdf-message");
+    send({ type: "ready" });
+    await tick();
+    expect(message?.hidden).toBe(false);
+    expect(sent("init")).toHaveLength(0);
+
+    await pane.setInput(tab, current);
+    await tick();
+    expect(message?.hidden).toBe(true);
+    expect(sent("init")).toHaveLength(1);
+    send({ type: "initialized" });
+    expect(sent("open")).toHaveLength(1);
+
+    await pane.setInput({ ...tab, path: "refs/other.pdf" }, current);
+    await tick();
+    expect(loadRuntime).toHaveBeenCalledTimes(2);
+  });
+
+  // The viewer fails while the file is still on its way.
+  it("clears the viewer's failure once a document arrives to try it again", async () => {
+    let arrive: (response: Response) => void = () => {};
+    const loadRuntime = vi.fn(async () => RUNTIME);
+    loadRuntime.mockRejectedValueOnce(new TypeError("Failed to fetch"));
+    const { pane, send, sent } = setup({
+      loadRuntime,
+      fetchFile: vi.fn(() => new Promise<Response>((resolve) => (arrive = resolve))),
+    });
+    const message = pane.element.querySelector<HTMLElement>(".editor-pdf-message");
+    const opening = pane.setInput(tab, current);
+    send({ type: "ready" });
+    await tick();
+    expect(message?.textContent).toBe("The PDF viewer couldn't be loaded.");
+
+    arrive(fileResponse());
+    await opening;
+    await tick();
+    expect(message?.hidden).toBe(true);
+    expect(sent("init")).toHaveLength(1);
   });
 
   it("says when PDF.js can't read the file, or it needs a password", async () => {

@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { Lut, LutFile } from "../../../../src/protocol/lutFile.ts";
+import { ApiError } from "../../../../web/core/apiClient.ts";
 import {
   createLutPane,
   inputRangeText,
@@ -24,11 +25,12 @@ function invertingText(title: string): string {
   return `TITLE "${title}"\nLUT_3D_SIZE 2\n${rows.join("\n")}\n`;
 }
 
-// The tab over files by path, each its text, or the status its read answers.
-function setup(files: Record<string, string | number> = { [FILE]: invertingText("Negative") }) {
+// The tab over files by path, each its text, or why its read fails.
+function setup(files: Record<string, string | Error> = { [FILE]: invertingText("Negative") }) {
   const fetchFile = vi.fn(async (path: string) => {
-    const file = files[path] ?? 404;
-    return typeof file === "number" ? new Response("", { status: file }) : new Response(file);
+    const file = files[path] ?? new ApiError("Not found", 404);
+    if (file instanceof Error) throw file;
+    return new Response(file);
   });
   const pane = createLutPane({ fetchFile });
   const find = <T extends HTMLElement>(selector: string) => pane.element.querySelector<T>(selector);
@@ -68,8 +70,12 @@ describe("createLutPane", () => {
     expect(fetchFile.mock.calls).toEqual([[FILE], [FILE]]);
   });
 
-  it("says why a file can't be shown: not a LUT it can read, gone, or not loaded", async () => {
-    const { find, show, pane } = setup({ [FILE]: "LUT_1D_SIZE 2\n0 0 0\n1 1 1\n", "looks/broken.cube": 500 });
+  it("says why a file can't be shown: not a LUT it can read, gone, out of reach, or no answer", async () => {
+    const { find, show, pane } = setup({
+      [FILE]: "LUT_1D_SIZE 2\n0 0 0\n1 1 1\n",
+      "lib:drive/look.cube": new ApiError("This library's folder can't be reached right now.", 503),
+      "looks/unanswered.cube": new TypeError("Failed to fetch"),
+    });
     await show();
     expect(find(".lut-message")?.textContent).toBe("This is a 1D LUT, which Pragma can't apply yet.");
     expect(find(".lut-message")?.hidden).toBe(false);
@@ -80,8 +86,10 @@ describe("createLutPane", () => {
     expect(find(".lut-message")?.textContent).toBe(
       "This file isn't there any more. It may have been moved or deleted.",
     );
-    await show("looks/broken.cube");
-    expect(find(".lut-message")?.textContent).toBe("This LUT couldn't be loaded.");
+    await show("lib:drive/look.cube");
+    expect(find(".lut-message")?.textContent).toBe("This library's folder can't be reached right now.");
+    await show("looks/unanswered.cube");
+    expect(find(".lut-message")?.textContent).toBe("Pragma isn't answering.");
   });
 
   it("drops a read the tab has moved on from", async () => {

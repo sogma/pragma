@@ -134,7 +134,7 @@ import { chatTurns } from "../workArea/chatProgress.ts";
 import { withoutContentView } from "../workArea/contentView.ts";
 import { editorSelection } from "../workArea/editorSandbox.ts";
 import { WorkAreaError } from "../workArea/spaceFS.ts";
-import { agentModels, type Incoming, type RouteContext } from "./shared.ts";
+import { agentModels, type Incoming, type RouteContext, unreachableFolder } from "./shared.ts";
 import { skillsShownVersion } from "./skills.ts";
 
 const MAX_UI_SEARCH_MATCHES = 1000;
@@ -159,11 +159,11 @@ async function fileRevisions(
           return;
         }
         const resolved = isSkillAddress(input)
-          ? { filePath: skillFilePath(spaceRoot, input), rootDir: user ? (userSkillsFolder() ?? "") : spaceRoot }
+          ? { filePath: skillFilePath(spaceRoot, input) }
           : isLibraryPath(input)
             ? withoutContentView(() => resolveRootedPath(spaceRoot, input, "read"))
             : resolveRootedPath(spaceRoot, input, "read");
-        const { filePath, rootDir } = resolved;
+        const { filePath } = resolved;
         const skill = isSkillAddress(input) && !user ? input : undefined;
         const held = "rooted" in resolved && resolved.rooted.root === "space" ? resolved.rooted.path : skill;
         const pending = held === undefined ? undefined : view?.revision(held);
@@ -173,7 +173,7 @@ async function fileRevisions(
         }
         const revision = await withoutContentView(() => currentRevision(filePath));
         if (revision !== undefined) revisions[input] = revision;
-        else if (contentFiles.exists(rootDir)) revisions[input] = null;
+        else if (unreachableFolder(spaceRoot, input) === undefined) revisions[input] = null;
         // A followed file past every text this server last knew of it was
         // changed outside Pragma, and the text it replaced is kept.
         if (input in revisions && !user) noticeRevision(spaceRoot, filePath, revisions[input]);

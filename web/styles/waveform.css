@@ -34,10 +34,6 @@
   --hud-shown: 1;
 }
 
-.editor-audio-error {
-  margin: 0;
-}
-
 /* Tall enough to read, never so tall that the bar falls out of the pane. */
 .editor-audio-body > .audio-track {
   height: clamp(120px, 100cqh - 2 * var(--band-height, 32px) - 2 * var(--mat-width, 0px) - 72px, 380px);

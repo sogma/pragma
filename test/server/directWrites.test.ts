@@ -297,7 +297,7 @@ describe("a file open in the window that sent the turn", () => {
     const space = fixture();
     const { root, host, turn } = space;
     const app = new Hono();
-    app.onError(answerError);
+    app.onError((error, c) => answerError(error, c, root));
     mountThreadReviewRoutes(app, root, host);
     mountFileRoutes(app, { spaceRoot: root, editorSandbox: host, canvasCopies: {} } as RouteContext);
     const send = (method: string, url: string, body: unknown) =>

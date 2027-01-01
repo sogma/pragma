@@ -2,19 +2,24 @@
 // the error shapes.
 import type { Context } from "hono";
 import type { AgentModelList, FlowAgent } from "../../protocol/agentSetup.ts";
+import { isUserSkillAddress } from "../../protocol/agentsAddress.ts";
 import type { ChatResponse, ErrorBody, ThreadSummary } from "../../protocol/api.ts";
+import { isLibraryPath, isLibraryRoot, parseRootedPath } from "../../protocol/rootedPath.ts";
 import { setupNeedOf } from "../../protocol/setupNeed.ts";
 import { usageOf } from "../../protocol/tokenUsage.ts";
 import type { AgentEndpoint } from "../apiServer.ts";
 import type { ContextSourceRegistry } from "../assistantContext.ts";
 import type { CanvasCopyStores, CanvasPictureStore } from "../canvasPictureStore.ts";
 import type { ChangeFeeds } from "../changeFeeds.ts";
+import { contentFiles } from "../contentFiles.ts";
 import type { CurvePresetStore } from "../curvePresetStore.ts";
 import { EntryListFileError } from "../entryListFile.ts";
 import type { AgentFlowCompletion } from "../flowAccess.ts";
+import { readLibraries } from "../libraries.ts";
 import { PathAccessError } from "../rootedFiles.ts";
 import { SkillRequestError } from "../skills.ts";
 import type { ThumbnailStore } from "../thumbnailStore.ts";
+import { userSkillsFolder } from "../userSkills.ts";
 import type { WaveformStore } from "../waveformStore.ts";
 import type { AcpTurnInput } from "../workArea/acpTurn.ts";
 import type { EditorSandbox } from "../workArea/editorSandbox.ts";
@@ -139,12 +144,36 @@ export function sendTextError(c: Context, error: unknown): Response {
   return need || usage ? c.json<ErrorBody>({ message, need, usage }, 500) : c.text(message, 500);
 }
 
+/** That the folder holding everything at `address`, its library's say, is
+ * away, as on an unplugged drive: nothing is known of a file in it then, so
+ * no route may answer that one has gone. A client empties the tabs of a file
+ * it hears has gone. Undefined while the folder is there. */
+export function unreachableFolder(spaceRoot: string, address = ""): string | undefined {
+  const away = (dir: string | undefined, whose: string) =>
+    dir === undefined || contentFiles.exists(dir) ? undefined : `${whose} folder can't be reached right now.`;
+  if (isUserSkillAddress(address)) return away(userSkillsFolder(), "The user skills");
+  const root = isLibraryPath(address) ? parseRootedPath(address).root : "space";
+  const library = isLibraryRoot(root) && readLibraries(spaceRoot).find(({ id }) => id === root.library);
+  // The space lists its libraries, so with the space away none is found.
+  return library ? away(library.path, "This library's") : away(spaceRoot, "This space's");
+}
+
 /** What a route answers for whatever it throws: a refused path with the
  * status that says which thing to fix, a file that isn't there as 404 (a
  * pane reads it to say a file has gone, not failed), a list file that
  * doesn't parse as 409, anything else as sendTextError does. A route
- * catches only what has a status of its own. */
-export function answerError(error: unknown, c: Context): Response {
+ * catches only what has a status of its own.
+ *
+ * With the folder it was asked about away, a miss or a failure is put down to
+ * that. */
+export function answerError(error: unknown, c: Context, spaceRoot: string): Response {
+  const answer = answerThrown(error, c);
+  if (answer.status !== 404 && answer.status < 500) return answer;
+  const away = unreachableFolder(spaceRoot, c.req.query("path") ?? c.req.query("address"));
+  return away === undefined ? answer : c.text(away, 503);
+}
+
+function answerThrown(error: unknown, c: Context): Response {
   if (error instanceof WorkAreaError) {
     if (error instanceof DiskError) return c.text(error.message, 500);
     if (error.code === "storage") return c.text("Could not read the sandbox", 500);

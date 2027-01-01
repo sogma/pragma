@@ -53,6 +53,7 @@ import {
   postUploadFile,
   putThumbnail,
   rawFileUrl,
+  requestFailure,
   thumbnailUrl,
 } from "../../core/apiClient.ts";
 import { shownSort, showsManualOrder } from "../../core/folderOrder.ts";
@@ -1487,7 +1488,7 @@ export function createGalleryPane(deps: GalleryPaneDeps): GalleryPane {
       clearTiles();
       canvas.style.height = "0";
       deps.reportReadout("");
-      showStatus(error instanceof Error ? error.message : "Failed to list this folder.", true);
+      showStatus(requestFailure(error), true);
       return;
     }
     if (token !== loadToken) return;

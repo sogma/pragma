@@ -3157,6 +3157,37 @@ describe("API contract — libraries", () => {
     }
   });
 
+  it.each([
+    ["file/raw", "gone.png"],
+    ["file/raw", "gone.cube"],
+    ["file/still", "gone.png"],
+    ["file/thumbnail", "gone.mp4"],
+    ["file/waveform", "gone.wav"],
+    ["file/info", "gone.pdf"],
+    ["file/pixel-format", "gone.png"],
+    ["file/video-format", "gone.mp4"],
+    ["file/audio-format", "gone.wav"],
+    ["file/sha256", "gone.png"],
+    ["canvas/picture", "gone.canvas.html"],
+    ["space/folder", "gone"],
+  ])("answers the same of %s for %s", async (route, name) => {
+    await registerLibraries([
+      { id: "lib", label: "Lib", path: libraryRoot, access: "read-only" },
+      { id: "drive", label: "Drive", path: path.join(libraryRoot, "unplugged"), access: "read-only" },
+    ]);
+    try {
+      const ask = async (library: string, method = "GET") => {
+        const answer = await fetch(`${testServer.baseUrl}/api/${route}?path=lib:${library}/${name}`, { method });
+        return [answer.status, await answer.text()];
+      };
+      expect(await ask("drive")).toEqual([503, "This library's folder can't be reached right now."]);
+      expect(await ask("lib")).toEqual([404, "Not found"]);
+      if (route === "file/raw") expect(await ask("drive", "HEAD")).toEqual([503, ""]);
+    } finally {
+      await registerLibraries([{ id: "lib", label: "Lib", path: libraryRoot, access: "read-only" }]);
+    }
+  });
+
   it("says why a _libraries.json that doesn't parse declares nothing, and never writes over it", async () => {
     const declared = path.join(testServer.spaceRoot, "_libraries.json");
     await writeFile(declared, "{ not json");

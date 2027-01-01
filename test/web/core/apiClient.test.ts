@@ -12,6 +12,8 @@ import {
   fetchSpacePaths,
   fetchSpaceSearch,
   fetchTree,
+  fileFailure,
+  mediaReads,
   postAgentChat,
   postAgentSetup,
   postCanvasImport,
@@ -28,6 +30,7 @@ import {
   putFile,
   requestFlowGenerate,
   SaveConflictError,
+  trashMediaReads,
 } from "../../../web/core/apiClient.ts";
 import { documentLockOf, onDocumentLocks } from "../../../web/core/documentLocks.ts";
 import { onWritten } from "../../../web/core/written.ts";
@@ -761,5 +764,68 @@ describe("request failures", () => {
   it("throws an ApiError by default", async () => {
     fetchMock.mockResolvedValue(new Response("boom", { status: 500 }));
     await expect(postSwitchSpace("/spaces/two")).rejects.toBeInstanceOf(ApiError);
+  });
+});
+
+// What a tab, a cell or a card tells of a file it couldn't read.
+describe("fileFailure", () => {
+  it.each([
+    [new ApiError("Not found", 404), "This file isn't there any more. It may have been moved or deleted."],
+    [new ApiError('No library "takes" is registered', 404), 'No library "takes" is registered'],
+    [
+      new ApiError("This library's folder can't be reached right now.", 503),
+      "This library's folder can't be reached right now.",
+    ],
+    [new TypeError("Failed to fetch"), "Pragma isn't answering."],
+  ])("words %s", (error, words) => {
+    expect(fileFailure(error)).toBe(words);
+  });
+});
+
+describe("mediaReads", () => {
+  const AWAY = "This library's folder can't be reached right now.";
+  let fetchMock: ReturnType<typeof vi.fn>;
+
+  beforeEach(() => {
+    fetchMock = vi.fn();
+    vi.stubGlobal("fetch", fetchMock);
+  });
+
+  afterEach(() => {
+    vi.unstubAllGlobals();
+  });
+
+  it("reads a file's size without its bytes, in the space or the trash", async () => {
+    fetchMock.mockImplementation(async () => new Response(null, { headers: { "content-length": "3686" } }));
+    expect(await mediaReads.fileSize("lib:takes/one.mp4")).toBe(3686);
+    expect(await trashMediaReads.fileSize("one.mp4")).toBe(3686);
+    expect(fetchMock.mock.calls.map(([url, init]) => [url, init.method])).toEqual([
+      ["/api/file/raw?path=lib%3Atakes%2Fone.mp4", "HEAD"],
+      ["/api/space/trash/raw?name=one.mp4", "HEAD"],
+    ]);
+
+    fetchMock.mockResolvedValue(new Response(null));
+    expect(await mediaReads.fileSize("lib:takes/one.mp4")).toBeUndefined();
+  });
+
+  it("rejects with the server's words for a file it refuses, which a HEAD's refusal has none of", async () => {
+    fetchMock.mockImplementation(
+      async (_url: string, init?: RequestInit) => new Response(init?.method === "HEAD" ? null : AWAY, { status: 503 }),
+    );
+    await expect(mediaReads.fileSize("lib:takes/one.mp4")).rejects.toMatchObject({ message: AWAY, status: 503 });
+    await expect(mediaReads.fetchFile("lib:takes/one.mp4")).rejects.toMatchObject({ message: AWAY, status: 503 });
+  });
+
+  // The file is back between the two: a clip's bytes aren't read for it.
+  it("takes the size from the second answer when only the first was refused", async () => {
+    const cancel = vi.fn();
+    const clip = new ReadableStream({ cancel });
+    fetchMock.mockImplementation(async (_url: string, init?: RequestInit) =>
+      init?.method === "HEAD"
+        ? new Response(null, { status: 503 })
+        : new Response(clip, { headers: { "content-length": "3686" } }),
+    );
+    expect(await mediaReads.fileSize("lib:takes/one.mp4")).toBe(3686);
+    expect(cancel).toHaveBeenCalledTimes(1);
   });
 });

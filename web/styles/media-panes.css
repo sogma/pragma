@@ -48,6 +48,12 @@
   max-height: 100cqh;
 }
 
+/* Why the picture doesn't show, in its place. */
+.editor-image-scroller > .inline-error {
+  margin: auto;
+  max-width: 420px;
+}
+
 .editor-image.is-zoomable img {
   cursor: zoom-in;
 }
@@ -375,10 +381,4 @@
 .editor-video video {
   max-width: 100cqw;
   max-height: 100cqh;
-}
-
-/* Shown only when the browser refuses the codec inside a container it
-   otherwise accepts — see the video pane. */
-.editor-video-error {
-  margin: 0;
 }
