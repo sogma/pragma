@@ -422,6 +422,23 @@ describe("kept tree", () => {
     },
   );
 
+  it("checks the listed spelling and every parent during a single-file scan", () => {
+    const root = tempDir();
+    const notes = path.join(root, "Notes");
+    mkdirSync(notes);
+    writeFileSync(path.join(notes, "Plan.md"), old);
+    writeFileSync(path.join(notes, "Other.md"), next);
+    const scan = (name: string) => scanKept(root, true, [name]);
+    expect([...scan("Notes/Plan.md").keys()]).toEqual(["Notes", "Notes/Plan.md"]);
+    expect(scan("Notes/plan.md").has("Notes/plan.md")).toBe(false);
+
+    const outside = tempDir();
+    writeFileSync(path.join(outside, "Plan.md"), next);
+    renameSync(notes, path.join(root, "Original"));
+    symlinkSync(outside, notes, "junction");
+    expect(scan("Notes/Plan.md").size).toBe(0);
+  });
+
   it("reads again only what changed since the last scan, once a file's times can tell", () => {
     const root = tempDir();
     mkdirSync(path.join(root, "Notes"));
@@ -443,6 +460,7 @@ describe("kept tree", () => {
     expect(scan().read).toEqual(names);
     const first = scan();
     expect(first.read).toEqual([]);
+    scanKept(root, true, ["Notes/Plan.md"]);
     rewriteFile(path.join(root, "Notes/Plan.md"), "same length 2");
     const second = scan();
     expect(second.read).toEqual(["Notes/Plan.md"]);

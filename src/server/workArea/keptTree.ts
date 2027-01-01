@@ -184,13 +184,19 @@ function isMedia(path: string) {
 }
 
 export function scanKept(root: string, stream?: false): Map<string, Uint8Array | null>;
-export function scanKept(root: string, stream: true): Map<string, FileBytes | null>;
-export function scanKept(root: string, stream = false): Map<string, FileBytes | null> {
+export function scanKept(root: string, stream: true, paths?: readonly string[]): Map<string, FileBytes | null>;
+export function scanKept(root: string, stream = false, paths?: readonly string[]): Map<string, FileBytes | null> {
   return onDisk(root, () => {
     const folder = rootFolder(root);
     const entries = new Map<string, FileBytes | null>();
     const last = scans.get(folder);
     const seen: Scan = new Map();
+    // Follow only names in the actual listing, even for a single file. A
+    // direct lookup can follow a linked parent or accept a different spelling.
+    const wanted = new Set<string>();
+    for (const path of paths ?? []) {
+      for (let at = path; at && !wanted.has(at); at = dirnameOf(at)) wanted.add(at);
+    }
 
     function scanFile(path: string, file: string, info: Stats, retry = true): FileBytes | undefined {
       const prior = stream ? last?.get(path) : undefined;
@@ -221,7 +227,8 @@ export function scanKept(root: string, stream = false): Map<string, FileBytes | 
     // One entry must never stop the scan, or it would take every review and
     // the assistant down with it. A write checks the entries it touches.
     function visit(names: readonly string[], dir: string, prefix: string, holds = (_name: string) => true) {
-      for (const name of [...names].sort()) {
+      const children = paths ? names.filter((name) => wanted.has(prefix + name)) : [...names];
+      for (const name of children.sort()) {
         // Omit entries the sandbox can't address. Repairing their names
         // would let a staged edit target a different file on disk.
         if (newEntryNameProblem(name)) continue;
@@ -251,8 +258,8 @@ export function scanKept(root: string, stream = false): Map<string, FileBytes | 
       visit(folderNames(dir), dir, `${at}/`, isMarkdownFile);
     }
     visit(contentFiles.namesSync(folder), folder, "");
-    visitSkills();
-    if (stream) scans.set(folder, seen);
+    if (!paths || wanted.has(AGENTS_FOLDER)) visitSkills();
+    if (stream && !paths) scans.set(folder, seen);
     return entries;
   });
 }

@@ -1,13 +1,14 @@
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { Hono } from "hono";
-import { assert, beforeEach, describe, expect, it, vi } from "vitest";
+import { assert, beforeEach, describe, expect, it, onTestFinished, vi } from "vitest";
 import { findSpaceId, loadGlobalConfig, saveGlobalConfig } from "../../src/config/loadConfig.ts";
 import type { ChatMode, ChatResponse, HandedWrite, ThreadLogResponse, WrittenChange } from "../../src/protocol/api.ts";
 import { capabilityDigest } from "../../src/protocol/flowFile.ts";
 import { serializeFlowFile } from "../../src/protocol/flowHtml.ts";
 import { readFrontmatter } from "../../src/protocol/frontmatter.ts";
 import { serializeTableFile } from "../../src/protocol/tableHtml.ts";
+import { contentFiles } from "../../src/server/contentFiles.ts";
 import { grantCapability, isCapabilityGranted } from "../../src/server/grants.ts";
 import { historyVersions } from "../../src/server/history.ts";
 import { readFlowFile } from "../../src/server/readFlowFile.ts";
@@ -24,6 +25,7 @@ import { documentWriter, undoWrite } from "../../src/server/workArea/directWrite
 import { createEditorSandbox } from "../../src/server/workArea/editorSandbox.ts";
 import { openThreadSandbox } from "../../src/server/workArea/threadSandbox.ts";
 import { isolateConfig, tempSpace, trustSpace } from "../support/isolation.ts";
+import { rewriteFile } from "../support/rewriteFile.ts";
 
 const A = "a".repeat(32);
 const B = "b".repeat(32);
@@ -137,6 +139,31 @@ function fixture() {
 }
 
 describe("where a change goes", () => {
+  it("checks a single note without walking unrelated folders and still sees outside edits", async () => {
+    const { root, turn } = fixture();
+    const other = path.join(root, "Other");
+    const file = path.join(root, note);
+    await turn("editing", async (invoke) => {
+      const listed = vi.spyOn(contentFiles, "namesSync");
+      onTestFinished(() => listed.mockRestore());
+      expect(await invoke(read(note))).toMatchObject({ content: "Mara" });
+      expect(await invoke(change(note, "missing", "new"))).toMatchObject({ kind: "refused", code: "invalid" });
+      expect(listed).not.toHaveBeenCalledWith(other);
+
+      rewriteFile(file, "Mira");
+      expect(await invoke(read(note))).toMatchObject({ content: "Mira" });
+      rewriteFile(file, "Luna");
+      expect(await invoke(replace(note, "Lost"))).toMatchObject({ kind: "refused", code: "conflict" });
+      rewriteFile(file, "---\nvisibility: private\n---\nMine");
+      expect(await invoke(read(note))).toEqual({ kind: "refused", code: "unavailable" });
+      writeFileSync(path.join(other, "New.md"), "new");
+      expect(await invoke({ name: "list_space_files", arguments: { path: "Other" } })).toMatchObject({
+        paths: ["Other/New.md"],
+      });
+      expect(listed).toHaveBeenCalledWith(other);
+    });
+  });
+
   it("writes to the space in Editing, with its text before kept in History and in the thread", async () => {
     const { root, text, log, written, waiting, rename } = fixture();
     const made = await rename();
@@ -160,13 +187,33 @@ describe("where a change goes", () => {
   });
 
   it("stages the same change in Suggesting, and leaves the space alone", async () => {
-    const { turn, text, waiting } = fixture();
+    const { root, turn, text, waiting } = fixture();
     const response = await turn("suggesting", async (invoke) => {
+      const listed = vi.spyOn(contentFiles, "namesSync");
+      onTestFinished(() => listed.mockRestore());
       await invoke(read(note));
       expect(await invoke(replace(note, "Mira"))).toMatchObject({ kind: "staged" });
+      expect(listed.mock.calls.filter(([dir]) => dir === path.join(root, "Other"))).toHaveLength(1);
     });
     expect(response).not.toHaveProperty("written");
     expect([text(note), await waiting()]).toEqual(["Mara", [note]]);
+  });
+
+  it("stops showing a skill's reference as soon as its head goes private", async () => {
+    const { root, turn } = fixture();
+    trustSpace(root);
+    const folder = ".agents/skills/review";
+    const head = path.join(root, folder, "SKILL.md");
+    const tips = `${folder}/tips.md`;
+    mkdirSync(path.dirname(head), { recursive: true });
+    writeFileSync(head, "---\nname: review\ndescription: Reviews a draft.\n---\n");
+    writeFileSync(path.join(root, tips), "Advice");
+    await turn("suggesting", async (invoke) => {
+      expect(await invoke(read(tips))).toMatchObject({ content: "Advice" });
+      rewriteFile(head, "---\nname: review\ndescription: Reviews a draft.\nvisibility: private\n---\n");
+      expect(await invoke(read(tips))).toEqual({ kind: "refused", code: "unavailable" });
+      expect(await invoke(replace(tips, "Mine"))).toEqual({ kind: "refused", code: "unavailable" });
+    });
   });
 
   it("makes several changes in a turn, each on the one before", async () => {
@@ -428,6 +475,17 @@ describe("a file open in the window that sent the turn", () => {
 });
 
 describe("a page of a publishing site", () => {
+  it("protects page metadata when a site appears above a note between reading and editing", async () => {
+    const { root, turn, host } = fixture();
+    writeFileSync(path.join(root, note), published);
+    await turn("suggesting", async (invoke) => {
+      await invoke(read(note));
+      writeFileSync(path.join(root, "_site.json"), '{"id":"site-1"}');
+      expect(await invoke(replace(note, "New text"))).toMatchObject({ kind: "staged" });
+    });
+    expect((await host.review(A)).changes[0].after).toContain("id: doc_1");
+  });
+
   it("gets its dates and its place in the queue, and an Undo puts back its text as it was", async () => {
     const { root, turn, text, undo } = fixture();
     addSite(root, { "Page.md": published });

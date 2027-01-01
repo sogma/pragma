@@ -100,7 +100,14 @@ export interface StagingBackend {
   working(sandboxId?: string): SpaceFS;
   /** The thread whose waiting changes, or a job of whose, hold `path`. */
   owner(sandboxId: string, path: string): string | undefined;
-  stage(call: ToolCall, mutations: readonly Mutation[], authorize: () => undefined): Promise<Receipt>;
+  /** For a single replacement, the caller can name every file its
+   * authorization reads. An unspecified check needs the whole space. */
+  stage(
+    call: ToolCall,
+    mutations: readonly Mutation[],
+    authorize: () => undefined,
+    authorizationFiles?: readonly string[],
+  ): Promise<Receipt>;
   save(sandboxId: string, path: string, expected: string, content: Content): Promise<Receipt>;
   /** Saving one picture into the same folder again answers with the first copy. */
   savePicture(picture: PictureSave, content: Content, authorize: (path: string) => undefined): Promise<Receipt>;

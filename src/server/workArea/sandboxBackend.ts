@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { findSpaceId, loadGlobalConfig } from "../../config/loadConfig.ts";
 import { isHiddenName } from "../../protocol/entryName.ts";
-import { formatRootedPath, isLibraryId } from "../../protocol/rootedPath.ts";
+import { dirnameOf, formatRootedPath, isLibraryId } from "../../protocol/rootedPath.ts";
 import { isMarkdownFile } from "../../protocol/types.ts";
 import { contentFiles } from "../contentFiles.ts";
 import { noteKept, recordKeptChange } from "../history.ts";
@@ -38,7 +38,9 @@ interface SandboxOptions {
 }
 
 export interface SandboxBackend extends StagingBackend {
-  refresh(): Promise<void>;
+  /** A single-file command can pin the rest of its last view. A listing
+   * or search needs a fresh view of the whole space. */
+  refresh(paths?: readonly string[]): Promise<void>;
   recoveries(): readonly SpaceEntry[];
   pendingReview(threadId: string): Review | undefined;
   /** Runs `write` on one file of the space itself with the space's lock held,
@@ -320,17 +322,54 @@ export async function openSandboxBackend(options: SandboxOptions): Promise<Sandb
     return journal;
   }
 
-  async function load(rebuild: boolean): Promise<Loaded> {
+  function readKept(tree: TreeState, paths?: readonly string[]) {
+    if (!paths?.length || libraries.length || tree.sequence !== current.journal.tree.sequence) {
+      return scanKept(spaceRoot, true);
+    }
+    // A pending rename inherits the original file's privacy. Check every
+    // spelling, including those a different thread moved through.
+    const inputs = new Set<string>();
+    for (const input of paths) {
+      const path = address(input);
+      inputs.add(path);
+      for (const state of tree.pending.values()) {
+        const prior = state.changes.get(path);
+        for (const source of prior?.after?.sources ?? []) inputs.add(source);
+        for (const dependency of prior?.needs ?? []) inputs.add(dependency);
+      }
+    }
+    // Keep one complete snapshot. A different entry needs fresh parents
+    // and folder revisions too. Identical bytes can have a new disk source.
+    const checked = scanKept(spaceRoot, true, [...inputs]);
+    const kept = new Map(current.kept);
+    for (const path of inputs) {
+      const before = kept.get(path);
+      const after = checked.get(path);
+      // A draft can be absent on disk both before and after its parent goes.
+      if (after === undefined) {
+        for (let dir = dirnameOf(path); dir; dir = dirnameOf(dir)) {
+          if (kept.get(dir) !== checked.get(dir)) return scanKept(spaceRoot, true);
+        }
+      }
+      if (before === after) continue;
+      if (!before || !after || byteHash(before) !== byteHash(after)) return scanKept(spaceRoot, true);
+      kept.set(path, after);
+    }
+    return kept;
+  }
+
+  async function load(rebuild: boolean, paths?: readonly string[]): Promise<Loaded> {
     let journal = replay();
     if (journal.intent) {
       await recover(journal, journal.intent);
       journal = replay();
       rebuild = true;
+      paths = undefined;
     }
     const { tree } = journal;
     if (current) carryBindings(current.journal.tree, journal);
-    const kept = scanKept(spaceRoot, true);
-    const initial = new Map(kept);
+    const kept = readKept(tree, paths);
+    const initial = libraries.length ? new Map(kept) : kept;
     for (const [library, root] of libraries) {
       const prefix = address(formatRootedPath({ root: { library }, path: "" }));
       initial.set(prefix, null);
@@ -369,22 +408,27 @@ export async function openSandboxBackend(options: SandboxOptions): Promise<Sandb
     );
   }
 
-  async function refresh() {
+  async function refresh(paths?: readonly string[]) {
     await locked(async () => {
-      current = await load(true);
+      current = await load(true, paths);
     });
   }
 
   // Mutate a private candidate. Readers and the permission recheck see only
   // the last committed tree, even while the writer is waiting for its lock.
-  function write<T>(run: (draft: StagingBackend, tree: TreeState, journal: Journal, kept: Kept) => Promise<T>) {
+  function write<T>(
+    run: (draft: StagingBackend, tree: TreeState, journal: Journal, kept: Kept) => Promise<T>,
+    paths?: readonly string[],
+  ) {
     return locked(async () => {
-      current = await load(false);
+      current = await load(false, paths);
       const { journal, kept } = current;
       const { bytes, ...state } = journal.tree;
       const tree: TreeState = { ...structuredClone(state), bytes: new Map(bytes) };
       const draft = createWorkingTree(current.initial, tree);
       const result = await run(draft, tree, journal, kept);
+      // The lock excludes other Pragma writers. An outside editor can
+      // still change an unrelated file while the journal is being written.
       current = await load(true);
       return result;
     });
@@ -410,7 +454,11 @@ export async function openSandboxBackend(options: SandboxOptions): Promise<Sandb
     }
   }
 
-  function mutate<T>(run: (draft: StagingBackend) => Promise<T>, authorize: () => undefined) {
+  function mutate<T>(
+    run: (draft: StagingBackend) => Promise<T>,
+    authorize: () => undefined,
+    paths?: readonly string[],
+  ) {
     return write(async (draft, tree, journal, kept) => {
       const result = await run(draft);
       if (tree.sequence === journal.tree.sequence) return result;
@@ -452,7 +500,7 @@ export async function openSandboxBackend(options: SandboxOptions): Promise<Sandb
       append(journal, set, prior.version, event);
       onBoundary?.("committed");
       return result;
-    }).then((result) => {
+    }, paths).then((result) => {
       onBoundary?.("materialized");
       return result;
     });
@@ -490,12 +538,17 @@ export async function openSandboxBackend(options: SandboxOptions): Promise<Sandb
     readVersion: (file) => current.backend.readVersion(file),
     review: (set) => current.backend.review(set),
     reviewView: (set) => current.backend.reviewView(set),
-    stage: (call, changes, authorize) =>
+    stage: (call, changes, authorize, authorizationFiles) =>
       withInputs(call.set.sandboxId, authorize, (prepare) => {
         const inputs = changes.map((change) =>
           "content" in change ? { ...change, content: prepare(change.content) } : change,
         );
-        return mutate((draft) => draft.stage(call, inputs, authorize), authorize);
+        const [change] = inputs;
+        const paths =
+          authorizationFiles && inputs.length === 1 && change.kind === "replace"
+            ? [address(change.path, true), ...authorizationFiles, ...(change.needs ?? [])]
+            : undefined;
+        return mutate((draft) => draft.stage(call, inputs, authorize), authorize, paths);
       }),
     save: (id, path, expected, content) =>
       withInputs(

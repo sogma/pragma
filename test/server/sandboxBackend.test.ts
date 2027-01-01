@@ -502,6 +502,60 @@ describe("the shared sandbox log", () => {
     expect(area.working().version).toBeGreaterThan(updated.version);
   });
 
+  it("rechecks a replacement under the lock and picks up outside edits made during the commit", async () => {
+    const options = fixture({ "A.md": "first", "Other/B.md": "before" });
+    const area = await openSandboxBackend({
+      ...options,
+      onBoundary(name) {
+        if (name === "committed") rewriteFile(path.join(options.spaceRoot, "Other/B.md"), "during");
+      },
+    });
+    const set = area.begin(area.thread("A"));
+    const pinned = area.kept();
+    const stage = () => area.stage(call(set), [replace(area.working(), "A.md", "draft")], allow, ["A.md"]);
+    let waiting: ReturnType<typeof stage> | undefined;
+    await withHostStateLock(options.hostDir, async () => {
+      waiting = stage();
+      rewriteFile(path.join(options.spaceRoot, "A.md"), "other");
+    });
+    await expect(waiting).rejects.toMatchObject({ code: "conflict" });
+    expect(area.review(set).operations).toEqual([]);
+    expect(area.kept().readText("A.md")).toBe("other");
+    await stage();
+    expect(area.working().readText("A.md")).toBe("draft");
+    expect(area.kept().readText("Other/B.md")).toBe("during");
+    expect(pinned.readText("Other/B.md")).toBe("before");
+  });
+
+  it("notices a removed parent even when the file exists only in the review", async () => {
+    const options = fixture({ "Notes/Old.md": "old" });
+    const area = await openSandboxBackend(options);
+    const set = area.begin(area.thread("A"));
+    await area.stage(call(set), [{ kind: "create", path: "Notes/New.md", content: "draft" }], allow);
+    const pinned = area.kept();
+    rmSync(path.join(options.spaceRoot, "Notes"), { recursive: true });
+    await area.refresh(["Notes/New.md"]);
+    expect(pinned.stat("Notes")?.kind).toBe("directory");
+    expect(area.kept().stat("Notes")).toBeUndefined();
+    expect(area.working().readText("Notes/New.md")).toBe("draft");
+  });
+
+  it("checks the kept source of a pending rename during a single-file refresh", async () => {
+    const options = fixture();
+    const area = await openSandboxBackend(options);
+    const set = area.begin(area.thread("A"));
+    await area.stage(
+      call(set),
+      [{ kind: "move", path: "A.md", to: "B.md", expected: revision(area.working(), "A.md") }],
+      allow,
+    );
+    const secret = "---\nvisibility: private\n---\nprivate";
+    rewriteFile(path.join(options.spaceRoot, "A.md"), secret);
+    await area.refresh(["B.md"]);
+    expect(area.working().stat("B.md")?.sources).toEqual(["A.md"]);
+    expect(area.kept().readText("A.md")).toBe(secret);
+  });
+
   it("replays an outstanding job, then its settlement and binary result together", async () => {
     const options = fixture();
     const area = await openSandboxBackend(options);

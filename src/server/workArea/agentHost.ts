@@ -1,7 +1,12 @@
 import { randomUUID } from "node:crypto";
 import { setImmediate } from "node:timers/promises";
 import { z } from "zod";
-import { entryNamesIn, isSpaceSkillAddress, parseSkillAddress } from "../../protocol/agentsAddress.ts";
+import {
+  entryNamesIn,
+  formatSkillAddress,
+  isSpaceSkillAddress,
+  parseSkillAddress,
+} from "../../protocol/agentsAddress.ts";
 import type { PassageResults, SpaceTreeNode } from "../../protocol/api.ts";
 import { isAssistantRulesFile } from "../../protocol/assistantRules.ts";
 import { parseClassFile } from "../../protocol/classFile.ts";
@@ -20,6 +25,7 @@ import {
   parseRootedPath,
   type RootedPath,
 } from "../../protocol/rootedPath.ts";
+import { SKILL_FILE } from "../../protocol/skills.ts";
 import {
   audioMediaTypeForPath,
   type GenerateImageInput,
@@ -449,12 +455,23 @@ function checkText(target: string, content: string) {
   }
 }
 
-function isSitePage(kept: SpaceFS, path: string): boolean {
-  if (!isMarkdownFile(path) || isSpaceSkillAddress(path)) return false;
+function siteFiles(path: string): string[] {
+  if (!isMarkdownFile(path) || isSpaceSkillAddress(path)) return [];
+  const files = [];
   for (let folder = dirnameOf(path); ; folder = dirnameOf(folder)) {
-    if (kept.stat(folder ? `${folder}/${SITE_FILENAME}` : SITE_FILENAME)?.kind === "file") return true;
-    if (!folder) return false;
+    files.push(folder ? `${folder}/${SITE_FILENAME}` : SITE_FILENAME);
+    if (!folder) return files;
   }
+}
+
+// A read checks the skill's head for privacy. Editing a note also checks
+// every possible site folder. Other proposals can depend on arbitrary files.
+function commandFiles(request: AgentCommand, target: string): string[] | undefined {
+  if (isLibraryPath(target)) return;
+  const edit = request.name === "propose_edit_file" || request.name === "propose_edits";
+  if (request.name !== "read_space_file" && !(edit && isMarkdownFile(target))) return;
+  if (isSpaceSkillAddress(target)) return [target, formatSkillAddress(parseSkillAddress(target).skill, SKILL_FILE)];
+  return edit ? [target, ...siteFiles(target)] : [target];
 }
 
 // The files a Class newly links, which its rows are given.
@@ -608,8 +625,10 @@ function newText(request: Writing, before = "") {
   return { problem: "Give the file's entire content. A path ending in `/` makes an empty folder, with none." };
 }
 
+type AgentBackend = StagingBackend & { refresh?(paths?: readonly string[]): Promise<void> };
+
 function editorTools(
-  backend: StagingBackend & { refresh?(): Promise<void> },
+  backend: AgentBackend,
   set: PendingSet,
   turnId: string,
   grants: () => AgentGrants | undefined,
@@ -817,6 +836,7 @@ function editorTools(
     target: string,
     file: { revision: string } | undefined,
     change: { content?: string; needs?: string[]; waits?: boolean; verify?(): void },
+    authorizationFiles?: readonly string[],
   ): Promise<Extract<CommandResult, { kind: "staged" | "written" }>> {
     const { content, needs, verify } = change;
     const recheck = (): undefined => {
@@ -843,7 +863,7 @@ function editorTools(
         : file
           ? { kind: "replace", path: target, expected: file.revision, content, needs }
           : { kind: "create", path: target, content, needs };
-    const receipt = await backend.stage({ set, turnId, callId }, [mutation], recheck);
+    const receipt = await backend.stage({ set, turnId, callId }, [mutation], recheck, authorizationFiles);
     return { kind: "staged", callId, receipt, ...(isOutside(access, target) && { outside: true }) };
   }
 
@@ -854,7 +874,9 @@ function editorTools(
     let target = "";
     try {
       if (!grants()) throw new WorkAreaError("denied", "Tool access revoked");
-      await backend.refresh?.();
+      if ("path" in request.arguments) target = address(request.arguments.path, request.name === "list_space_files");
+      const files = commandFiles(request, target);
+      await backend.refresh?.(files);
       if (request.name === "search_space_passages") {
         const { access, view, kept } = current();
         const { query, folder } = request.arguments;
@@ -868,7 +890,6 @@ function editorTools(
         );
       }
       if (request.name === "look_at_gallery") return await lookAtGallery(request.arguments.from ?? 1);
-      target = address(request.arguments.path, request.name === "list_space_files");
       if (request.name === "look_at_image") return await lookAt(target);
       if (request.name === "list_space_files") {
         const { access, view, kept } = current();
@@ -919,7 +940,9 @@ function editorTools(
       const canvas = isCanvasFile(target) ? await canvasText(target, written.text, file?.content) : undefined;
       if (canvas?.problems.length) return refused(canvas.problems);
       const { view, kept, access } = current();
-      const page = isSitePage(kept, target) ? withRecordedPageKeys(written.text, file?.content) : undefined;
+      const page = siteFiles(target).some((path) => kept.stat(path)?.kind === "file")
+        ? withRecordedPageKeys(written.text, file?.content)
+        : undefined;
       const text = table?.text ?? canvas?.content ?? page ?? written.text;
       const source = await checkSourceInView(importsIn(view, access), target, text, file?.content);
       if (source.length) return refused(source);
@@ -940,11 +963,16 @@ function editorTools(
         if (!flow || flow.problems.length) return blocked(target, foreign);
       }
       const change = { content: flow?.content ?? text, needs: flow?.needs };
-      const made = await make(target, file, {
-        ...change,
-        waits: differing(flow?.needs ?? shown, own, kept).length > 0,
-        verify: () => flow?.verify(backend.reviewView(set), flowAccess(current().access, target)),
-      });
+      const made = await make(
+        target,
+        file,
+        {
+          ...change,
+          waits: differing(flow?.needs ?? shown, own, kept).length > 0,
+          verify: () => flow?.verify(backend.reviewView(set), flowAccess(current().access, target)),
+        },
+        files,
+      );
       // The change is made whatever becomes of this, and Keep does it again.
       return { ...made, ...(await refit(target).catch(() => undefined)) };
     } catch (error) {
@@ -992,7 +1020,7 @@ function editorTools(
 /** Bind one provider session to one Pragma thread. Each turn gets fresh
  * authority and full reads, even when the provider resumes a conversation. */
 export function createAgentHost(
-  backend: StagingBackend & { refresh?(): Promise<void> },
+  backend: AgentBackend,
   thread: WorkThread,
   adapter: AgentAdapter,
   sessionId?: string,
