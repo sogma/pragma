@@ -149,7 +149,7 @@ interface Timing {
   easing: string;
 }
 
-const clamp = (value: number, low: number, high: number): number => (value < low ? low : value > high ? high : value);
+const clamp = (value: number, low: number, high: number): number => (value < low ? low : Math.min(value, high));
 
 // The tokens are read as each drag starts, so a change to scale.css reaches
 // the next drag. WAAPI sits outside the stylesheet's reduced-motion override,
