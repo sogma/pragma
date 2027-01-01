@@ -103,7 +103,7 @@
      taller window. */
   --editor-min-height: 160px;
   /* An editor group's status bar, which sits between the two. */
-  --statusbar-height: 36px;
+  --statusbar-height: 34px;
   /* The console drag's floor, kept apart from its 200px starting height so
      it can be dragged shorter than it opens. */
   --console-min-height: 70px;

@@ -9,7 +9,7 @@
   gap: 10px;
   /* Set here, not grown from the text: the text's box is trimmed below. */
   min-height: var(--statusbar-height);
-  padding: 8px 10px;
+  padding: 7px 10px;
   border-top: 1px solid var(--border-color);
   /* Matches #sidebar's background, not #editor's: it reads as chrome framing
      the editor, not as document content. */
