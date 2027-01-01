@@ -23,7 +23,8 @@ import { runChatTurn } from "../../src/server/threads.ts";
 import { type AgentCommand, type CommandResult, createAgentHost } from "../../src/server/workArea/agentHost.ts";
 import { documentWriter, undoWrite } from "../../src/server/workArea/directWrites.ts";
 import { createEditorSandbox } from "../../src/server/workArea/editorSandbox.ts";
-import { openThreadSandbox } from "../../src/server/workArea/threadSandbox.ts";
+import type { SandboxBackend } from "../../src/server/workArea/sandboxBackend.ts";
+import { decideThread, openThreadSandbox } from "../../src/server/workArea/threadSandbox.ts";
 import { isolateConfig, tempSpace, trustSpace } from "../support/isolation.ts";
 import { rewriteFile } from "../support/rewriteFile.ts";
 
@@ -59,11 +60,12 @@ const create = (target: string, content?: string): AgentCommand => ({
 });
 
 const sitePage = "Notes/Site/Page.md";
+const siteManifest = JSON.stringify({ id: "site", name: "Site", slug: "site" });
 const published =
   "---\nid: doc_1\npushed: 2026-01-03\ncreated: 2026-01-01\nupdated: 2026-01-02\n# kept\ntags: [essay]\n---\n\nLong text\n";
 function addSite(root: string, files: Record<string, string>) {
   mkdirSync(path.join(root, "Notes/Site"));
-  const site = { "_site.json": JSON.stringify({ id: "site", name: "Site", slug: "site" }), ...files };
+  const site = { "_site.json": siteManifest, ...files };
   for (const [name, content] of Object.entries(site)) writeFileSync(path.join(root, "Notes/Site", name), content);
 }
 const queueOf = (root: string) => JSON.parse(readFileSync(path.join(root, "Notes/Site/_queue.json"), "utf8"));
@@ -90,7 +92,7 @@ function fixture() {
   // One turn, bound as both the built-in agent's and an external one's are.
   async function turn(
     mode: ChatMode,
-    script: (invoke: (command: AgentCommand) => Promise<CommandResult>) => Promise<void>,
+    script: (invoke: (command: AgentCommand) => Promise<CommandResult>, backend: SandboxBackend) => Promise<void>,
     id = A,
     page?: string,
   ): Promise<ChatResponse> {
@@ -103,7 +105,7 @@ function fixture() {
           const { backend, thread, grants } = await openThreadSandbox(root, host, id);
           const agent = createAgentHost(backend, thread, {
             async run({ invoke }) {
-              await script(invoke);
+              await script(invoke, backend);
               return { status: "completed" };
             },
           });
@@ -448,6 +450,22 @@ describe("a file open in the window that sent the turn", () => {
     expect([text(note), await written()]).toEqual(["Mine", []]);
   });
 
+  it("refuses the save when a site appears after the window took the edit", async () => {
+    const statuses: number[] = [];
+    const { root, during, text, written, waiting } = openWindow(async (write, { answer, save }) => {
+      statuses.push(await answer(write.operation, "take"));
+      writeFileSync(path.join(root, "_site.json"), siteManifest);
+      statuses.push((await save(write.operation, write.content)).status);
+    });
+    writeFileSync(path.join(root, note), published);
+    await during((invoke) => rename(invoke, { kind: "refused", code: "conflict" }));
+    expect(statuses).toEqual([204, 409]);
+    expect(text(note)).toBe(published);
+    expect(await written()).toEqual([]);
+    expect(await waiting()).toEqual([]);
+    expect(existsSync(path.join(root, "_queue.json"))).toBe(false);
+  });
+
   it("tells the window the dates its save of a site's page got", async () => {
     const answers: unknown[] = [];
     const { root, during, text, log } = openWindow(async (write, { answer, save }) => {
@@ -484,6 +502,36 @@ describe("a page of a publishing site", () => {
       expect(await invoke(replace(note, "New text"))).toMatchObject({ kind: "staged" });
     });
     expect((await host.review(A)).changes[0].after).toContain("id: doc_1");
+  });
+
+  it("refuses an edit when a site appears before staging and keeps a fresh edit under the original ID", async () => {
+    const { root, turn, host, text, waiting, written } = fixture();
+    writeFileSync(path.join(root, note), published);
+    await turn("suggesting", async (invoke, backend) => {
+      expect(await invoke(read(note))).toMatchObject({ content: published });
+      const { stage } = backend;
+      backend.stage = (...args) => {
+        writeFileSync(path.join(root, "_site.json"), siteManifest);
+        return stage(...args);
+      };
+      expect(await invoke(replace(note, "New text"))).toEqual({ kind: "refused", code: "conflict" });
+    });
+    expect(await waiting()).toEqual([]);
+    expect(await written()).toEqual([]);
+    expect(text(note)).toBe(published);
+    expect(existsSync(path.join(root, "_queue.json"))).toBe(false);
+
+    await turn("suggesting", async (invoke) => {
+      await invoke(read(note));
+      expect(await invoke(replace(note, "New text"))).toMatchObject({ kind: "staged" });
+    });
+    const { setId, version } = await host.review(A);
+    assert(setId);
+    await decideThread(root, host, { id: A, setId, version, action: "keep", outside: [] });
+    const page = readFrontmatter(text(note));
+    expect(page.body).toBe("New text");
+    expect(page.data).toMatchObject({ id: "doc_1", pushed: "2026-01-03", created: "2026-01-01" });
+    expect(JSON.parse(text("_queue.json"))).toEqual([{ op: "publish", id: "doc_1" }]);
   });
 
   it("gets its dates and its place in the queue, and an Undo puts back its text as it was", async () => {

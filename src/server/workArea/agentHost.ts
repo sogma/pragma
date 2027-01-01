@@ -940,9 +940,10 @@ function editorTools(
       const canvas = isCanvasFile(target) ? await canvasText(target, written.text, file?.content) : undefined;
       if (canvas?.problems.length) return refused(canvas.problems);
       const { view, kept, access } = current();
-      const page = siteFiles(target).some((path) => kept.stat(path)?.kind === "file")
-        ? withRecordedPageKeys(written.text, file?.content)
-        : undefined;
+      const sites = siteFiles(target);
+      const nearestSite = (space: SpaceFS) => sites.find((path) => space.stat(path)?.kind === "file");
+      const site = nearestSite(kept);
+      const page = site ? withRecordedPageKeys(written.text, file?.content) : undefined;
       const text = table?.text ?? canvas?.content ?? page ?? written.text;
       const source = await checkSourceInView(importsIn(view, access), target, text, file?.content);
       if (source.length) return refused(source);
@@ -969,7 +970,13 @@ function editorTools(
         {
           ...change,
           waits: differing(flow?.needs ?? shown, own, kept).length > 0,
-          verify: () => flow?.verify(backend.reviewView(set), flowAccess(current().access, target)),
+          verify() {
+            // A new site can make the prepared text lose a page's ID even
+            // though the document itself hasn't changed.
+            if (sites.length && nearestSite(backend.kept()) !== site)
+              throw new WorkAreaError("conflict", "The document's site changed");
+            flow?.verify(backend.reviewView(set), flowAccess(current().access, target));
+          },
         },
         files,
       );
