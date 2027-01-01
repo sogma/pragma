@@ -1,5 +1,5 @@
 import { execFileSync } from "node:child_process";
-import { existsSync, mkdirSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { findSpaceId, loadGlobalConfig, rememberSpace, saveGlobalConfig } from "../../src/config/loadConfig.ts";
@@ -221,5 +221,32 @@ describe("git trust gate", () => {
     await gitPull(space);
     expect(merges(space)).toBe("0");
     expect(existsSync(path.join(space, "b.md"))).toBe(true);
+  });
+
+  it("opens sync's own messages with the same words, and leaves a typed message as written", async () => {
+    const space = divergedSpace();
+    await syncAll(space);
+    const write = (name: string, text: string): void => writeFileSync(path.join(space, name), text);
+    const lastMessage = (): string =>
+      execFileSync("git", ["log", "-1", "--format=%B"], { cwd: space, encoding: "utf8" }).trim();
+    const syncMessage = async (): Promise<string> => {
+      await syncAll(space);
+      return lastMessage();
+    };
+
+    write("a.md", "one\n");
+    expect(await syncMessage()).toBe("Space sync: add a.md");
+    write("a.md", "two\n");
+    expect(await syncMessage()).toBe("Space sync: update a.md");
+    git(space, "mv", "a.md", "d.md");
+    expect(await syncMessage()).toBe("Space sync: rename d.md");
+    rmSync(path.join(space, "d.md"));
+    expect(await syncMessage()).toBe("Space sync: delete d.md");
+    for (const name of ["b.md", "c.md", "e.md"]) write(name, "changed\n");
+    expect(await syncMessage()).toBe("Space sync: update 2 files, add 1 file");
+
+    write("e.md", "again\n");
+    await commitAll(space, "My own words");
+    expect(lastMessage()).toBe("My own words");
   });
 });

@@ -17,7 +17,7 @@ Copyright © 2026 SGM DevNet LLC and contributors. This document, the Flow refer
 
 ## Scope and foundations
 
-The shared model consists of [document kinds](#document-kinds), [portable tools](#tools-live-in-the-space-consent-does-not), and [host-owned state](#space-content-and-host-state). [Text interpretation](#blind-to-document-structure), [model selection](#blind-to-the-provider), and [action surfaces](#kind-specific-action-surfaces) define the boundaries hosts share.
+The shared model consists of [document kinds](#document-kinds), [portable tools](#tools-live-in-the-space-consent-does-not), and [host-owned state](#space-content-and-host-state). [Text interpretation](#blind-to-document-structure), [model selection](#blind-to-the-provider), and [action surfaces](#kind-specific-action-surfaces) define the boundaries hosts share. [Sync commits](#sync-commits) share one wording.
 
 ### Document kinds
 
@@ -55,6 +55,15 @@ Open tabs, folder folds, grants, and library locations are host state and stay o
 - In each site folder: `_site.json` and `_queue.json` (see [Publishing](https://github.com/sogma/pragma/blob/main/docs/publishing.md)).
 
 A leading underscore marks a name Pragma gives meaning, visible where a dot would hide it. This is a convention, not a reserved namespace.
+
+### Sync commits
+
+When a host commits a space's changes to Git in words of its own, the message opens with `Space sync: `, in English whatever language the host shows, and then says what changed:
+
+- One file, by action and path: `Space sync: update notes/todo.md`
+- Several, by a count for each action, in any order: `Space sync: update 2 files, add 1 file`
+
+The actions are `add`, `update`, `rename` and `delete`. A message the user typed is kept as written. The opening tells automatic commits from typed ones; it is no proof of which program made them.
 
 ### Blind to document structure
 
@@ -1063,6 +1072,7 @@ The source map below is the only part of this document that names implementation
 | Descriptions, and the Fountain lines they read | `src/protocol/fountainSynopsis.ts`, `src/protocol/fountainLines.ts` |
 | Date placeholders, and the clock reading they take | `src/protocol/datePlaceholders.ts` |
 | Math Expression nodes: the expression grammar | `src/protocol/mathExpression.ts` |
+| Sync commits | `src/server/gitHandler.ts` |
 | HTTP routes for all of the above | `src/server/routes/file.ts` (`/api/file`, `/api/prompt/save`), `src/server/routes/flowAccess.ts` (`/api/flow/*`), `src/server/routes/tags.ts` (`/api/space/tags`) |
 | HTTP request and response shapes, shared by the routes and the web client | `src/protocol/api.ts` |
 | Worked examples of each kind | `bundled/space/` |

@@ -135,39 +135,40 @@ export async function gitPush(spaceRoot: string): Promise<void> {
 // First char of a two-char status code is the index status, second is the
 // working-tree status (see GitFileEntry). "??" is the one exception, used
 // for untracked files rather than a per-column code.
-function describeChange(statusCode: string): "Add" | "Delete" | "Rename" | "Update" {
-  if (statusCode === "??") return "Add";
+function describeChange(statusCode: string): "add" | "delete" | "rename" | "update" {
+  if (statusCode === "??") return "add";
   const [indexStatus, workingDirStatus] = statusCode;
   const code = indexStatus !== " " ? indexStatus : workingDirStatus;
   switch (code) {
     case "A":
-      return "Add";
+      return "add";
     case "D":
-      return "Delete";
+      return "delete";
     case "R":
-      return "Rename";
+      return "rename";
     default:
-      return "Update";
+      return "update";
   }
 }
 
-/** Heuristic (non-LLM) commit message, e.g. "Update notes/todo.md" or "Add 2 files, update 1 file". */
+// How someone reading the history later tells Sync's commits from typed ones,
+// so these words never change with the app's language. They are a contract:
+// see docs/protocol.md's Sync commits section.
+const SYNC_MESSAGE_START = "Space sync: ";
+
+/** Heuristic (non-LLM) commit message, e.g. "Space sync: update notes/todo.md"
+ * or "Space sync: add 2 files, update 1 file". */
 function generateCommitMessage(files: GitFileEntry[]): string {
-  if (files.length === 0) return "No changes";
-  if (files.length === 1) return `${describeChange(files[0].statusCode)} ${files[0].path}`;
+  if (files.length === 1) return `${SYNC_MESSAGE_START}${describeChange(files[0].statusCode)} ${files[0].path}`;
 
   const counts = new Map<string, number>();
   for (const file of files) {
-    const verb = describeChange(file.statusCode);
-    counts.set(verb, (counts.get(verb) ?? 0) + 1);
+    const change = describeChange(file.statusCode);
+    counts.set(change, (counts.get(change) ?? 0) + 1);
   }
 
-  return [...counts.entries()]
-    .map(([verb, count], i) => {
-      const label = i === 0 ? verb : verb.toLowerCase();
-      return `${label} ${count} file${count === 1 ? "" : "s"}`;
-    })
-    .join(", ");
+  const changes = [...counts].map(([change, count]) => `${change} ${count} file${count === 1 ? "" : "s"}`);
+  return SYNC_MESSAGE_START + changes.join(", ");
 }
 
 /** Commit-all (if dirty) → pull → push, in one step, for the primary "Sync" action. */
