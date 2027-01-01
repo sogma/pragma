@@ -10,6 +10,7 @@ import {
 } from "../../src/protocol/canvasFile.ts";
 import { DEFAULT_FILM, FILM_EMULSIONS } from "../../src/protocol/canvasFilm.ts";
 import { parseMixer } from "../../src/protocol/channelMixer.ts";
+import { DEFAULT_GRADING } from "../../src/protocol/colorGrading.ts";
 import { parseCurves } from "../../src/protocol/curves.ts";
 import { serializeFlowFile } from "../../src/protocol/flowHtml.ts";
 import { parseLevels } from "../../src/protocol/levels.ts";
@@ -35,6 +36,19 @@ const LOOKS: Record<AdjustmentLayerLook["filter"], AdjustmentLayerLook> = {
   levels: { filter: "levels", levels: parseLevels("rgb(20 1.4 230 0 255) b(0 1 255 30 220)") ?? {} },
   curves: { filter: "curves", curves: parseCurves("rgb(0 0, 64 40, 192 215, 255 255) r(0 20, 255 235)") ?? {} },
   "channel-mixer": { filter: "channel-mixer", mixer: parseMixer("r(60 -40 90 5) b(0 130 -30 0)") ?? {} },
+  "color-grading": {
+    filter: "color-grading",
+    grading: {
+      ...DEFAULT_GRADING,
+      shadows: { hue: 200, strength: 25, saturation: 130, luminance: -5 },
+      highlights: { hue: 32, strength: 35, saturation: 80, luminance: 5 },
+      rotation: 23,
+      balance: -10,
+      tint: 5,
+      contrast: 1.08,
+      detail: 85,
+    },
+  },
   lut: { filter: "lut", lut: "panchromatic" },
   vignette: { filter: "vignette", vignette: { color: "#2080e0", amount: 80, size: 60, softness: 40, roundness: 50 } },
   film: { filter: "film", film: DEFAULT_FILM },
@@ -148,7 +162,7 @@ test("a live picture is the one the server draws, to 2 of 255", async ({ page })
     },
     { jobs, lut },
   );
-  expect(Object.keys(apart)).toHaveLength(26);
+  expect(Object.keys(apart)).toHaveLength(Object.keys(chains).length * 2);
   expect(Object.entries(apart).filter(([, most]) => most > 2)).toEqual([]);
 });
 

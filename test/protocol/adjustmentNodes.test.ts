@@ -127,12 +127,16 @@ describe("an adjustment node", () => {
   });
 
   it("hands on the image as it came where its settings change nothing", async () => {
-    const { outputs } = await runFlow(chain(node("same", "levels"), node("none", "lut")), contextFor());
+    const { outputs } = await runFlow(
+      chain(node("same", "levels"), node("grade", "colorGrading"), node("none", "lut")),
+      contextFor(),
+    );
     expect(outputs.get("none")).toEqual({ media: outputs.get("load")?.image });
   });
 
   it.each([
     ["sepia", "sepia(teal)", "sepia(100%)"],
+    ["colorGrading", "color-grading(shadows(200 300 100 0))", "color-grading(neutral)"],
     ["vignette", "vignette(-50 75 50)", "vignette(#000000 50 75 50)"],
   ])("fails on %s settings this version can't read, naming them", async (type, adjust, sample) => {
     const { errors } = await runFlow(chain(node("odd", type, { adjust })), contextFor());

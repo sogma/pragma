@@ -39,6 +39,7 @@ import { type CanvasCopy, canvasCopySize } from "../protocol/canvasCopies.ts";
 import { type CanvasExportSettings, canvasExportProblem } from "../protocol/canvasExports.ts";
 import { extrusionOf, pictureSrc } from "../protocol/canvasExtrusion.ts";
 import {
+  type AdjustmentLook,
   type CanvasLayer,
   type CanvasPictureLayer,
   type CanvasTextLayer,
@@ -238,14 +239,14 @@ export async function findCanvasInText(
   if (all.some((layer) => (layer.kind === "object" ? layer.unlit : extrusionOf(layer)?.unlit)))
     digest.update("\0unlit");
   if (all.some((layer) => layer.kind === "object" && layer.shine)) digest.update("\0object-shine");
-  if (
+  const hasLook = (filter: AdjustmentLook["filter"]) =>
     all.some((layer) =>
       layer.kind === "adjustment"
-        ? layer.filter === "vignette"
-        : takesEffects(layer) && layer.adjustments?.some((look) => look.filter === "vignette"),
-    )
-  )
-    digest.update("\0vignette-color");
+        ? layer.filter === filter
+        : takesEffects(layer) && layer.adjustments?.some((look) => look.filter === filter),
+    );
+  if (hasLook("vignette")) digest.update("\0vignette-color");
+  if (hasLook("color-grading")) digest.update("\0color-grading");
   for (const { image } of layers) digest.update(image ? `\0${image.filePath}\0${image.version}` : "\0-");
   for (const { layer, font, installed } of texts) {
     const file = font ?? installed;

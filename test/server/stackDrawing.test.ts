@@ -7,6 +7,7 @@ import { beforeEach, describe, expect, it, onTestFinished, vi } from "vitest";
 import { BLEND_MODES, filterMatrix, hueSaturationMatrices } from "../../src/protocol/canvasFile.ts";
 import { DEFAULT_FILM } from "../../src/protocol/canvasFilm.ts";
 import type { LayerGradient } from "../../src/protocol/canvasGradient.ts";
+import { DEFAULT_GRADING } from "../../src/protocol/colorGrading.ts";
 import { channelCurves, curveSamples, IDENTITY_CURVE } from "../../src/protocol/curves.ts";
 import type { Effects, StackAdjustment } from "../../src/protocol/pictureStack.ts";
 import {
@@ -107,6 +108,7 @@ function stackOf(seed: number, deep = false): PixelNode[] {
   });
   const mask = () => ({ picture: noise(70, 300), x: between(0, 20), y: between(0, 90), blur: 8, opacity: 0.9 });
   const film = () => ({ film: { ...DEFAULT_FILM, seed: between(1, 99) } });
+  const grade = { grading: { ...DEFAULT_GRADING, detail: 70, temperature: -25 } };
   const vignette = { vignette: { color: "#000000", amount: 70, size: 40, softness: 60 } };
   const points = {
     rgb: [
@@ -134,7 +136,7 @@ function stackOf(seed: number, deep = false): PixelNode[] {
   // Its shadow reads further past a band than a band is high.
   const far: Effects = { shadow: { x: 4, y: 90, blur: 170, color, opacity: 0.8 } };
   const turnedLook = (): TurnedLayer => {
-    const { opacity, blend, ...own } = image({ changes: [toned, film()], mask: mask(), effects: near() });
+    const { opacity, blend, ...own } = image({ changes: [toned, grade, film()], mask: mask(), effects: near() });
     const layer = { ...own, opacity: 1 };
     const turn = layerTurn(layer, layer.pixels.width, layer.pixels.height, between(10, 80), false);
     const box = lookBox(layer, sourceBounds(CANVAS, turn)) ?? CANVAS;
@@ -174,17 +176,18 @@ function stackOf(seed: number, deep = false): PixelNode[] {
     image(),
     gradient(),
     image({ changes: [film(), curves] }),
-    image({ changes: [curves, film(), toned, film()], mask: mask() }),
+    image({ changes: [curves, film(), toned, grade, film()], mask: mask() }),
     image({ changes: [vignette], mask: mask(), effects: near() }),
     image({ changes: [film()], effects: far }),
     turned(),
     turnedLook(),
     group([adjustment(toned), gradient(), image()], { changes: [curves], mask: mask(), effects: near() }),
     group([group([adjustment(film()), image()], { isolated: false, opacity: 1, blend: undefined }), image()]),
-    group([image({ effects: near() })], { changes: [film(), vignette], effects: far }),
+    group([image({ effects: near() })], { changes: [film(), grade, vignette], effects: far }),
     group([adjustment(film()), image()], { isolated: false, opacity: 0.7, blend: undefined }),
     adjustment(curves, { mask: mask() }),
     adjustment(film(), { mask: mask() }),
+    adjustment(grade, { mask: mask() }),
     adjustment(vignette),
   ];
   for (let i = layers.length - 1; i > 0; i--) {
@@ -200,6 +203,23 @@ beforeEach(() => {
 });
 
 describe("a canvas drawn in bands", () => {
+  it("grades local midtone detail across one-row bands on a layer, over it and in an isolated group", async () => {
+    const data = Uint8Array.from([64, 64, 128, 64, 64].flatMap((v) => [v, v, v, 255]));
+    const image = { pixels: { width: 1, height: 5, data }, x: 0, y: 0, opacity: 1 };
+    const change = { grading: { ...DEFAULT_GRADING, detail: 100 } };
+    const over: PixelAdjustment = { kind: "adjustment", change, opacity: 1 };
+    const draw = (...layers: PixelNode[]) => composite(1, 5, layers, { threads: 0, rows: 1 });
+    const own = await draw({ ...image, changes: [change] });
+    // The center's neighbors bring its blurred luma to 88.
+    expect([...own.subarray(8, 12)]).toEqual([153, 153, 153, 255]);
+    expect(await draw(over, image)).toEqual(own);
+    const group: PixelGroup = { kind: "group", opacity: 1, isolated: true, layers: [over, image] };
+    expect(await draw(group)).toEqual(own);
+    const twice = await draw({ ...group, changes: [change] });
+    expect(twice).toEqual(await draw(over, over, image));
+    expect(twice[8]).toBeGreaterThan(own[8]);
+  });
+
   // What a model was paid to make is found by the bytes it was sent, so no
   // computer may draw a canvas another way.
   it.each([1, 2, 3])("has the same bytes in any bands and on any number of threads, stack %i", async (seed) => {

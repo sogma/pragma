@@ -43,6 +43,7 @@ export function setup(edges: FlowEdgeInstance[] = []) {
     flowPath: () => "story.flow.html",
     modelFields,
     contextMenu: { open: (options) => void opened.push(options), close() {}, isOpen: () => false },
+    gradingPresets: { list: () => [], save: vi.fn() },
     generate: vi.fn(),
     zoom: () => 1,
     startConnection: vi.fn(),

@@ -23,6 +23,7 @@ import {
 import { parsePath } from "../../src/protocol/canvasPath.ts";
 import type { CornerRadii } from "../../src/protocol/canvasShape.ts";
 import { type ChannelMixer, DEFAULT_MIXES, MIXER_OUTPUTS } from "../../src/protocol/channelMixer.ts";
+import { type ColorGrading, GRADING_RANGES } from "../../src/protocol/colorGrading.ts";
 import { basenameOf } from "../../src/protocol/rootedPath.ts";
 import { REGULAR_WEIGHT } from "../../src/protocol/textWeight.ts";
 import type { MetadataEntry } from "../../src/protocol/types.ts";
@@ -94,6 +95,29 @@ const switched = (label: string, was: object, now: object): SaidChange[] =>
 
 // ---- Looks and effects ----
 
+function gradingWords(grade: ColorGrading): Record<string, string> {
+  const words: Record<string, string> = {};
+  for (const range of GRADING_RANGES) {
+    const wheel = grade[range];
+    words[`${range} hue`] = `${wheel.hue}°`;
+    words[`${range} tint strength`] = `${wheel.strength}%`;
+    words[`${range} saturation`] = `${wheel.saturation}%`;
+    words[`${range} luminance`] = String(wheel.luminance);
+  }
+  return {
+    ...words,
+    blending: `${grade.blending}%`,
+    balance: String(grade.balance),
+    temperature: String(grade.temperature),
+    tint: String(grade.tint),
+    "hue rotation": `${grade.rotation}°`,
+    contrast: String(grade.contrast),
+    pivot: String(grade.pivot),
+    "midtone detail": String(grade.detail),
+    "black offset": String(grade.black),
+  };
+}
+
 function filmWords(film: LayerFilm): Record<string, string> {
   const scale = FILM_SCALE[film.format];
   const radius = (value: number) => `${Math.round(value * scale + 1e-9)} px`;
@@ -141,6 +165,9 @@ function sayLook(was: AdjustmentLook, now: AdjustmentLook, own: boolean): SaidCh
       between(own ? `${label} ${key}` : capital(key), before[key], value),
     );
   if (now.filter === "film" && was.filter === "film") return each(filmWords(was.film), filmWords(now.film));
+  if (now.filter === "color-grading" && was.filter === "color-grading") {
+    return each(gradingWords(was.grading), gradingWords(now.grading));
+  }
   if (now.filter === "channel-mixer" && was.filter === "channel-mixer") {
     return each(mixerWords(was.mixer), mixerWords(now.mixer));
   }

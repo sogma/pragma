@@ -17,6 +17,7 @@ export const ADJUSTMENT_NODES = {
   levels: "levels",
   curves: "curves",
   channelMixer: "channel-mixer",
+  colorGrading: "color-grading",
   lut: "lut",
   vignette: "vignette",
   film: "film",

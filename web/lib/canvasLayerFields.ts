@@ -39,6 +39,7 @@ export const LOOKS = [
   { filter: "levels", label: "Levels", glyph: "var(--icon-levels)", group: "looks" },
   { filter: "curves", label: "Curves", glyph: "var(--icon-curves)", group: "looks" },
   { filter: "channel-mixer", label: "Channel mixer", glyph: "var(--icon-sliders)", group: "looks" },
+  { filter: "color-grading", label: "Color grading", glyph: "var(--icon-hue)", group: "looks" },
   { filter: "lut", label: "LUT", glyph: "var(--icon-cube)", group: "looks" },
   { filter: "vignette", label: "Vignette", glyph: "var(--icon-vignette)", group: "looks" },
   { filter: "film", label: "Film", glyph: "var(--icon-film)", group: "looks" },

@@ -819,6 +819,16 @@ Works as [Adjustments](#adjustments) says.
 
 Works as [Adjustments](#adjustments) says.
 
+### `colorGrading`
+
+**Color grading**: an image with color and brightness adjusted by tonal range.
+
+- **Inputs:** `media: image`
+- **Outputs:** `media: image`
+- **Config:** `adjust` (`color-grading(neutral)` in a new node)
+
+Works as [Adjustments](#adjustments) says.
+
 ### `lut`
 
 **LUT**: an image through a LUT file, or one of Pragma's own looks.

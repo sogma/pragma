@@ -2,6 +2,7 @@
 // node alike.
 import type { AdjustmentLayerLook, AdjustmentLook } from "./canvasFile.ts";
 import { DEFAULT_FILM } from "./canvasFilm.ts";
+import { DEFAULT_GRADING } from "./colorGrading.ts";
 import type { Vignette } from "./vignette.ts";
 
 export const SOLID_COLOR = "#000000";
@@ -19,6 +20,8 @@ export function newLook(kind: AdjustmentLook["filter"]): AdjustmentLook {
       return { filter: kind, curves: {} };
     case "channel-mixer":
       return { filter: kind, mixer: {} };
+    case "color-grading":
+      return { filter: kind, grading: DEFAULT_GRADING };
     case "lut":
       return { filter: kind, lut: "" };
     case "vignette":

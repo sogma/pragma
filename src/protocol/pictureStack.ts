@@ -3,6 +3,7 @@ import type { LayerFilm } from "./canvasFilm.ts";
 import type { LayerGradient } from "./canvasGradient.ts";
 import type { CanvasShape } from "./canvasShape.ts";
 import type { ImageScaling } from "./canvasTransform.ts";
+import type { ColorGrading } from "./colorGrading.ts";
 import type { ChannelCurves } from "./curves.ts";
 import type { Lut } from "./lutFile.ts";
 import type { TextWeight } from "./textWeight.ts";
@@ -40,12 +41,13 @@ export interface Effects {
  * held after each, and add their last column. LUTs interpolate. Curves map
  * the channels through each set in turn, straight between two whole inputs.
  * Film and vignette use the unturned layer box, or the whole stack for a
- * group or adjustment layer. Film also reads neighboring pixels. */
+ * group or adjustment layer. Film and midtone detail read neighboring pixels. */
 export type ColorChange =
   | { matrices: readonly (readonly (readonly number[])[])[] }
   | { lut: Lut }
   | { curves: readonly ChannelCurves[] }
   | { vignette: Vignette }
+  | { grading: ColorGrading }
   | { film: LayerFilm };
 
 /** An SVG's text, which a stack draws at the size its layer gives. */

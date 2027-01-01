@@ -78,6 +78,45 @@
   --slider-track: linear-gradient(90deg, gray var(--track-start), var(--track-color) var(--track-end));
 }
 
+:is(.slider-row, .slider-row-slider)[data-track="hue-rotation"] {
+  --track-color: hsl(calc((var(--amount) - 0.5) * 360deg) 100% 50%);
+  --slider-track: linear-gradient(
+    90deg,
+    cyan var(--track-start),
+    blue,
+    magenta,
+    red,
+    yellow,
+    lime,
+    cyan var(--track-end)
+  );
+}
+
+:is(.slider-row, .slider-row-slider)[data-track="temperature"] {
+  --track-low: var(--temperature-cool);
+  --track-high: var(--temperature-warm);
+}
+
+:is(.slider-row, .slider-row-slider)[data-track="tint"] {
+  --track-low: var(--tint-green);
+  --track-high: var(--tint-magenta);
+}
+
+:is(.slider-row, .slider-row-slider):is([data-track="temperature"], [data-track="tint"]) {
+  --track-color: color-mix(in srgb, var(--track-low), var(--track-high) calc(var(--amount) * 100%));
+  --slider-track: linear-gradient(
+    90deg,
+    var(--track-low) var(--track-start),
+    var(--white-balance-neutral),
+    var(--track-high) var(--track-end)
+  );
+}
+
+:is(.slider-row, .slider-row-slider)[data-track="black-gray"] {
+  --track-color: var(--text-primary);
+  --slider-track: linear-gradient(90deg, black var(--track-start), gray var(--track-end));
+}
+
 /* It stands for no color. A mid gray marker would look disabled. */
 :is(.slider-row, .slider-row-slider)[data-track="black-white"] {
   --track-color: var(--text-primary);

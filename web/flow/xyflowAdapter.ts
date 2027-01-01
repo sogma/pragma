@@ -22,6 +22,7 @@ import { lockMessage } from "../lib/dom.ts";
 import { injectAppletNodeRuntime } from "../services/appletPage.ts";
 import type { DialogService } from "../services/dialog.ts";
 import type { FileWork } from "../services/fileWork.ts";
+import { createGradingPresets } from "../services/gradingPresets.ts";
 import type { ModelConsole } from "../services/modelConsole.ts";
 import { createPermissions } from "../services/permissions.ts";
 import type { SaveSource } from "../services/saveQueue.ts";
@@ -405,9 +406,7 @@ export function createFlowView(elements: FlowElements, deps: FlowViewDeps & Flow
     showNodeInfo: deps.showNodeInfo,
   });
 
-  // What the node cards and App mode both work through: this view's
-  // persistence and reads, and the open Flow's path, which every path a node
-  // stores is read from.
+  // Cards and App mode resolve every stored path relative to the open Flow.
   const nodeDeps = {
     fileLocked,
     graph: () => graph,
@@ -432,6 +431,7 @@ export function createFlowView(elements: FlowElements, deps: FlowViewDeps & Flow
   // this view places and connects what they build.
   const cards = createNodeCards({
     ...nodeDeps,
+    gradingPresets: createGradingPresets(() => deps.dialog),
     zoom: () => viewport.transform()[2],
     startConnection,
     onLayoutChange: (nodeId) => {

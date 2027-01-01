@@ -77,6 +77,10 @@
   mask-image: var(--icon-sliders);
 }
 
+.canvas-layer-adjustment-glyph.color-grading {
+  mask-image: var(--icon-hue);
+}
+
 .canvas-layer-adjustment-glyph.vignette {
   mask-image: var(--icon-vignette);
 }

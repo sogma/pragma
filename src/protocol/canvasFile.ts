@@ -83,6 +83,7 @@ import {
 } from "./canvasShape.ts";
 import { type ImageScaling, rotationOffset, scaledImage } from "./canvasTransform.ts";
 import { type ChannelMixer, formatMixer, isDefaultMixer, mixerMatrix, parseMixer } from "./channelMixer.ts";
+import { type ColorGrading, drawsGrading, formatGrading, parseGrading } from "./colorGrading.ts";
 import {
   type Curves,
   type CurveTables,
@@ -96,6 +97,8 @@ import {
 } from "./curves.ts";
 import { filmId, filmSteps } from "./filmFilter.ts";
 import { drawsFilm, filmReach } from "./filmPixels.ts";
+import { GRADING_REACH } from "./gradingDetail.ts";
+import { gradingId, gradingSteps } from "./gradingFilter.ts";
 import { DEFAULT_LEVELS, formatLevels, type Levels, levelSamples, levelTables, parseLevels } from "./levels.ts";
 import { isBuiltInLook, lookMatrix } from "./looks.ts";
 import type { ColorChange } from "./pictureStack.ts";
@@ -459,6 +462,12 @@ export interface CanvasChannelMixerLayer extends LayerFields {
   mixer: ChannelMixer;
 }
 
+export interface CanvasColorGradingLayer extends LayerFields {
+  kind: "adjustment";
+  filter: "color-grading";
+  grading: ColorGrading;
+}
+
 export interface CanvasVignetteLayer extends LayerFields {
   kind: "adjustment";
   filter: "vignette";
@@ -479,6 +488,7 @@ export type CanvasAdjustmentLayer =
   | CanvasCurvesLayer
   | CanvasLevelsLayer
   | CanvasChannelMixerLayer
+  | CanvasColorGradingLayer
   | CanvasFilmLayer
   | CanvasVignetteLayer;
 
@@ -509,6 +519,7 @@ export type AdjustmentLook =
   | Pick<CanvasLutLayer, "filter" | "lut">
   | SolidColorLook
   | Pick<CanvasFilmLayer, "filter" | "film">
+  | Pick<CanvasColorGradingLayer, "filter" | "grading">
   | MixerLook
   | VignetteLook
   | TableLook;
@@ -614,6 +625,7 @@ const SETTINGS_TYPES = [
   "levels",
   "curves",
   "channel-mixer",
+  "color-grading",
   "vignette",
   "film",
 ] as const satisfies readonly SettingsLook["filter"][];
@@ -1881,7 +1893,14 @@ function lookValue(look: AdjustmentLook): string {
 
 /** Whether the layer draws its pixels through an adjustment of its own. */
 export function drawsAdjustments(layer: LayerAdjustments): boolean {
-  return layer.adjustments?.some((each) => !each.hidden && (each.filter !== "film" || drawsFilm(each.film))) ?? false;
+  return (
+    layer.adjustments?.some((each) => {
+      if (each.hidden) return false;
+      if (each.filter === "film") return drawsFilm(each.film);
+      if (each.filter === "color-grading") return drawsGrading(each.grading);
+      return true;
+    }) ?? false
+  );
 }
 
 // What a layer the canvas's size says besides what it draws, as an adjustment
@@ -2017,6 +2036,10 @@ function digestField(tag: StartTag): LinkedSource {
 // A look's values as `data-settings` and a layer's own adjustments write
 // them, or undefined for any this host can't draw.
 function readSettings(filter: SettingsLook["filter"], written: string): SettingsLook | undefined {
+  if (filter === "color-grading") {
+    const grading = parseGrading(written);
+    return grading && { filter, grading };
+  }
   if (filter === "curves") {
     const curves = parseCurves(written);
     return curves && { filter, curves };
@@ -2044,6 +2067,7 @@ function readSettings(filter: SettingsLook["filter"], written: string): Settings
 }
 
 function settingsValue(look: SettingsLook): string {
+  if (look.filter === "color-grading") return formatGrading(look.grading);
   if (look.filter === "curves") return formatCurves(look.curves);
   if (look.filter === "levels") return formatLevels(look.levels);
   if (look.filter === "channel-mixer") return formatMixer(look.mixer);
@@ -2521,6 +2545,8 @@ function groupReach(group: CanvasGroup): number {
   let reach = effectsRead(group);
   for (const look of group.adjustments ?? []) {
     if (look.filter === "film" && !look.hidden) reach += filmReach(look.film);
+    if (look.filter === "color-grading" && !look.hidden && look.grading.detail && !look.grading.preview)
+      reach += GRADING_REACH;
   }
   return reach;
 }
@@ -2881,6 +2907,11 @@ function svgAdjustment(
     return isBuiltInLook(layer.lut) ? { id: `adjustment-lut-${layer.lut}-${blend}` } : undefined;
   }
   if (layer.filter === "curves" || layer.filter === "levels") return svgTables(layer, blend);
+  if (layer.filter === "color-grading") {
+    return drawsGrading(layer.grading) || blend !== "normal"
+      ? { id: `adjustment-${gradingId(layer.grading)}-${blend}` }
+      : undefined;
+  }
   if (layer.filter === "film") {
     return drawsFilm(layer.film) ? { id: `adjustment-${filmId(layer.film)}-${blend}` } : undefined;
   }
@@ -2954,6 +2985,7 @@ function svgTables(look: TableLook, blend?: BlendMode): { id: string; tables: Cu
 // A vignette's id names a `frame` it is given, or two frames would share the
 // one filter.
 function svgLook(look: AdjustmentLook, frame?: VignetteFrame): { id: string; tables?: CurveTables } | undefined {
+  if (look.filter === "color-grading") return drawsGrading(look.grading) ? { id: gradingId(look.grading) } : undefined;
   if (look.filter === "film") return drawsFilm(look.film) ? { id: filmId(look.film) } : undefined;
   if (look.filter === "vignette") {
     if (!drawsVignette(look)) return undefined;
@@ -2990,6 +3022,9 @@ export function ownFilters(layer: LayerAdjustments, frame?: VignetteFrame): stri
 
 /** Only a file LUT needs the host to supply its table. */
 export function adjustmentChange(look: AdjustmentLook, blend?: BlendMode): ColorChange | undefined {
+  if (look.filter === "color-grading") {
+    return drawsGrading(look.grading) || (blend && blend !== "normal") ? { grading: look.grading } : undefined;
+  }
   if (look.filter === "film") return drawsFilm(look.film) ? { film: look.film } : undefined;
   if (look.filter === "curves" || look.filter === "levels") {
     // Judged by the bytes the file's filter holds, or the file and a renderer
@@ -3079,6 +3114,10 @@ const TRANSFER_VALUES = Array.from({ length: 256 }, (_, byte) => Math.ceil((byte
 // restoring the backdrop's coverage. A layer's own filter spans the page, so
 // forcing its alpha to one would paint over everything around the layer.
 function adjustmentTransfer(layer: AdjustmentLook, tables?: CurveTables, own = false): string {
+  if (layer.filter === "color-grading") {
+    const steps = gradingSteps(layer.grading);
+    return own ? `${steps}<feComposite in2="SourceGraphic" operator="in"/>` : steps;
+  }
   if (layer.filter === "film") {
     const steps = filmSteps(layer.film);
     return own ? `${steps}<feComposite in2="SourceGraphic" operator="in"/>` : steps;

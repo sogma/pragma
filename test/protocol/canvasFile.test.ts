@@ -45,6 +45,7 @@ import {
   newCanvasHtml as writeNewCanvas,
 } from "../../src/protocol/canvasFile.ts";
 import { DEFAULT_FILM, filmValue } from "../../src/protocol/canvasFilm.ts";
+import { DEFAULT_GRADING, GRADING_PRESETS } from "../../src/protocol/colorGrading.ts";
 import { flatTags, withoutIds } from "../support/canvasLayout.ts";
 
 const PATH = "projects/poster.canvas.html";
@@ -1771,6 +1772,42 @@ describe("an adjustment layer", () => {
     }
   });
 
+  it("round trips Color grading on a layer and across layers, skipping a neutral grade only in normal mode", () => {
+    const look = { filter: "color-grading" as const, grading: GRADING_PRESETS[1].grading };
+    const layer: CanvasAdjustmentLayer = { kind: "adjustment", name: "Grade", opacity: 1, ...look };
+    const image = { ...BEACH, adjustments: [look] };
+    const { html, layers } = made([layer, image]);
+    expect(html).toContain('data-settings="shadows(202 32 100 -4)');
+    expect(html).toContain('data-adjust="color-grading(shadows(202 32 100 -4)');
+    expect(html).toContain('id="adjustment-color-grading-shadows-');
+    expect(html).toContain('id="color-grading-shadows-');
+    expect(layers).toEqual([
+      { ...layer, key: 0 },
+      { ...image, key: 1 },
+    ]);
+    const neutral = { ...layer, grading: DEFAULT_GRADING };
+    expect(made([neutral, BEACH]).html).toContain('data-settings="neutral"');
+    expect(made([neutral, BEACH]).html).not.toContain("backdrop-filter");
+    expect(made([{ ...neutral, blend: "multiply" }, BEACH]).html).toContain(
+      "backdrop-filter: url('#adjustment-color-grading-neutral-multiply')",
+    );
+  });
+
+  it("refuses malformed grades and preserves an untouched grade's written order and spacing", () => {
+    const grade = (settings: string) =>
+      `<li data-type="color-grading" data-name="Grade" data-settings="${settings}"></li>`;
+    expect(parseCanvasFile(page(grade("ranges(101 0)")))?.problems[0]).toContain(
+      'sets data-settings to "ranges(101 0)"',
+    );
+    const settings = " ranges(50 5)  shadows(125 20 80 0) ";
+    const read = parseCanvasFile(page(`${grade(settings)}<li data-name="L" data-src="a.png"></li>`));
+    if (!read) throw new Error("not a canvas");
+    const [layer, image] = read.layers;
+    expect(
+      writeCanvas(read, { width: read.width, height: read.height, layers: [layer, { ...image, opacity: 0.5 }] }, PATH),
+    ).toContain(`data-settings="${settings}"`);
+  });
+
   const MIXED: CanvasAdjustmentLayer = {
     kind: "adjustment",
     name: "Mix",
@@ -2816,6 +2853,7 @@ describe("a layer's own adjustments", () => {
       "hue-saturation(0 0)",
       "hue-saturation(200 0 0)",
       "channel-mixer(r(100 0 0))",
+      "color-grading(global(0 10 100))",
       "vignette(-50 75 50)",
       "vignette(50 75 50) hidden",
       "vignette(#000000 50 75)",
@@ -2841,6 +2879,7 @@ describe("a layer's own adjustments", () => {
       { filter: "curves", curves: {} },
       { filter: "levels", levels: {} },
       { filter: "channel-mixer", mixer: {} },
+      { filter: "color-grading", grading: DEFAULT_GRADING },
       { filter: "sepia", amount: 50, hidden: true },
     ] as LayerAdjustment[]) {
       expect(drawn(look)).toContain('style="left: 0px; top: 0px; z-index: 1"');

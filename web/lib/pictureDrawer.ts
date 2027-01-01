@@ -1,6 +1,7 @@
 // What draws a chain's steps for the cards that show them (mediaRenderer.ts):
 // the GPU (gpuPictures.ts), or the processor where a page gets no GPU.
 import { applyFilm, type FilmFrame } from "../../src/protocol/filmPixels.ts";
+import { applyGrading } from "../../src/protocol/gradingDetail.ts";
 import type { ColorChange } from "../../src/protocol/pictureStack.ts";
 import { recolorFor } from "../../src/protocol/recolor.ts";
 import { DRAFT_PIXELS } from "./previewScale.ts";
@@ -99,6 +100,7 @@ export function createCpuDrawer(): PictureDrawer<Pixels> {
     change({ data, width, height }, change, frame) {
       const changed = data.slice();
       if ("film" in change) applyFilm(changed, width, height, change.film, frame);
+      else if ("grading" in change) applyGrading(changed, width, height, change.grading);
       else {
         const box = { left: 0, top: 0, right: width, bottom: height };
         const recolor = recolorFor(change, box, box);

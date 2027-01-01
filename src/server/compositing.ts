@@ -16,6 +16,7 @@ import { type BlendMode, glowParts, mixesBlur } from "../protocol/canvasFile.ts"
 import { gradientRows, type LayerGradient } from "../protocol/canvasGradient.ts";
 import { rotatePoint } from "../protocol/canvasTransform.ts";
 import { filmReach } from "../protocol/filmPixels.ts";
+import { GRADING_REACH } from "../protocol/gradingDetail.ts";
 import type { ColorChange, Effects, Glow } from "../protocol/pictureStack.ts";
 import { type Recoloring, recolorFor } from "../protocol/recolor.ts";
 import {
@@ -103,9 +104,8 @@ export interface PixelAdjustment<Change = ColorChange> {
 
 export type PixelNode = PixelLayer | TurnedLayer | PixelGradient | PixelGroup | PixelAdjustment;
 
-/** What a part of a canvas is drawn from. A Film needs the light of all that
- * lies beneath it, and a turned look its whole layer, so neither is here. Each
- * group is isolated. */
+/** A band gets only pointwise adjustments. Neighbors and turned looks must
+ * be prepared before a band can draw its part of them. Each group is isolated. */
 export type PartNode = PixelLayer<Recoloring> | PixelGradient | PartGroup | PixelAdjustment<Recoloring>;
 export interface PartGroup extends Look<Recoloring> {
   kind: "group";
@@ -626,11 +626,17 @@ export function effectNeeds(effects: Effects): Margins {
   };
 }
 
-/** Each Film pass samples the previous one. Add their read margins before
+export function changeReach(change: ColorChange): number {
+  if ("film" in change) return filmReach(change.film);
+  if ("grading" in change && change.grading.detail && !change.grading.preview) return GRADING_REACH;
+  return 0;
+}
+
+/** Each spatial pass samples the previous one. Add their read margins before
  * clipping a source, without expanding the visible alpha or its mask. */
 export function readByLayer(within: Rect, effects?: Effects, changes?: readonly ColorChange[]): Rect {
   const base = effects ? grow(within, effectNeeds(effects)) : within;
-  const margin = changes?.reduce((sum, change) => sum + ("film" in change ? filmReach(change.film) : 0), 0);
+  const margin = changes?.reduce((sum, change) => sum + changeReach(change), 0);
   return margin ? grow(base, even(margin)) : base;
 }
 

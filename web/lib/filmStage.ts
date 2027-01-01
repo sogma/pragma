@@ -3,6 +3,7 @@ import type { CanvasImageLayer, CanvasLayer, LayerAdjustment } from "../../src/p
 import { filmValue, type LayerFilm } from "../../src/protocol/canvasFilm.ts";
 import { shownMask } from "../../src/protocol/canvasMask.ts";
 import { applyFilm, drawsFilm, type FilmFrame } from "../../src/protocol/filmPixels.ts";
+import { applyGrading } from "../../src/protocol/gradingDetail.ts";
 import type { Lut } from "../../src/protocol/lutFile.ts";
 import { recolorFor } from "../../src/protocol/recolor.ts";
 import { imageMediaTypeForPath } from "../../src/protocol/types.ts";
@@ -122,6 +123,10 @@ function adjust(
     if (!change) continue;
     if ("film" in change) {
       applyFilm(pixels.data, width, height, change.film, frame);
+      continue;
+    }
+    if ("grading" in change) {
+      applyGrading(pixels.data, width, height, change.grading);
       continue;
     }
     const recolor = recolorFor(change, box, box);

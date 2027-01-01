@@ -1,5 +1,6 @@
 import { rgbOf } from "./canvasColor.ts";
 import { type ChannelCurves, curveAt } from "./curves.ts";
+import { gradingRow } from "./gradingPixels.ts";
 import type { Lut } from "./lutFile.ts";
 import type { ColorChange } from "./pictureStack.ts";
 import { type Vignette, vignetteDistance, vignetteShare } from "./vignette.ts";
@@ -11,7 +12,7 @@ interface Rect {
   bottom: number;
 }
 
-/** A change that takes each pixel by itself: any but Film. */
+/** Midtone detail needs its neighborhood prepared before this pass. */
 export type Recoloring = Exclude<ColorChange, { film: unknown }>;
 
 /** What changed pixels are written to: floats from 0 to 255, or a browser's
@@ -24,6 +25,10 @@ type RecolorRow = (data: Drawn, at: number, y: number) => void;
 
 export function recolorFor(change: Recoloring, pixels: Rect, frame: Rect): RecolorRow {
   if ("vignette" in change) return tintEdges(change.vignette, pixels, frame);
+  if ("grading" in change) {
+    const row = gradingRow(change.grading, pixels.right - pixels.left);
+    return (data, at) => row(data, at);
+  }
   const values = (pixels.right - pixels.left) * 4;
   if ("lut" in change) return lookUp(change.lut, values);
   if ("matrices" in change) return multiply(change.matrices, values);

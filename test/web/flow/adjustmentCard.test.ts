@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { AdjustmentLayerLook } from "../../../src/protocol/canvasFile.ts";
+import { DEFAULT_GRADING, DEFAULT_WHEEL } from "../../../src/protocol/colorGrading.ts";
 import type { PortValue } from "../../../src/protocol/flowExecutors.ts";
 import { adjustMedia, throughLutFile } from "../../../src/protocol/mediaSteps.ts";
 import { fileMedia, type Media } from "../../../src/protocol/mediaValue.ts";
@@ -162,6 +163,32 @@ describe("an adjustment card's picture", () => {
     expect(cards.refreshes(first.id)).toBe(true);
   });
 
+  it("previews a tonal range on the incoming picture without passing the mask down the chain", () => {
+    const grade = node("colorGrading");
+    const proof = node("grayscale");
+    const { card, deps, shows, results } = chain(grade, proof);
+    results(PHOTO, PHOTO, adjustMedia(PHOTO, gray(100)));
+    const panel = card(grade.id);
+    const picture = panel.querySelector(".flow-card-picture") as HTMLCanvasElement;
+    drag(panel, "Saturation", 75);
+    const graded = adjustMedia(PHOTO, {
+      filter: "color-grading",
+      grading: { ...DEFAULT_GRADING, midtones: { ...DEFAULT_WHEEL, saturation: 75 } },
+    });
+    const after = adjustMedia(graded, gray(100));
+    expect([shows(grade.id), shows(proof.id)]).toEqual([graded.id, after.id]);
+    release(panel, "Saturation");
+    const mask = panel.querySelector('[aria-label="Preview shadows"]') as HTMLElement;
+    mask.dispatchEvent(new KeyboardEvent("keydown", { key: " " }));
+    expect(picture.style.filter).toContain("preview-shadows");
+    expect([shows(grade.id), shows(proof.id)]).toEqual([PHOTO.id, after.id]);
+    mask.dispatchEvent(new KeyboardEvent("keyup", { key: " " }));
+    expect(picture.style.filter).toBe("");
+    expect([shows(grade.id), shows(proof.id)]).toEqual([graded.id, after.id]);
+    expect(grade.config).toEqual({ adjust: "color-grading(midtones(0 0 75 0))" });
+    expect(deps.persistGraph).toHaveBeenCalledOnce();
+  });
+
   it("isn't put back by a refresh that started before the last change", () => {
     const { card, shows, results } = chain(node("brightnessContrast"), node("grayscale"));
     results(PHOTO, PHOTO, adjustMedia(PHOTO, gray(100)));
@@ -289,6 +316,10 @@ describe("an adjustment card's settings", () => {
     expect(slider(vignette, "Amount").disabled).toBe(true);
     const lut = made.cards.build(node("lut"));
     expect(lut.querySelector<HTMLButtonElement>(".canvas-lut-picker")?.disabled).toBe(true);
+    const grade = made.cards.build(node("colorGrading"));
+    expect(grade.querySelector<HTMLButtonElement>('[aria-label="Midtones color wheel"]')?.disabled).toBe(true);
+    expect(grade.querySelector<HTMLButtonElement>('[aria-label="Color grading preset: Neutral"]')?.disabled).toBe(true);
+    expect(slider(grade, "Midtone detail").disabled).toBe(true);
   });
 });
 

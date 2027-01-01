@@ -1,9 +1,10 @@
 // Shows on a window's cards the pictures their pins carry, a clip's frame by
 // frame. Each step is drawn once, however many cards show it, and only for the
 // cards on screen.
+import { parseAdjustments } from "../../src/protocol/canvasFile.ts";
 import type { Lut } from "../../src/protocol/lutFile.ts";
 import { lutFilesOf, pictureSteps, stepChange, stepsOf } from "../../src/protocol/mediaSteps.ts";
-import type { Media, MediaFacts, MediaGraph } from "../../src/protocol/mediaValue.ts";
+import type { Media, MediaFacts, MediaGraph, MediaStep } from "../../src/protocol/mediaValue.ts";
 import { createGpuDrawer } from "./gpuPictures.ts";
 import { createCpuDrawer, type PictureDrawer, putOnCard } from "./pictureDrawer.ts";
 import { DRAFT_PIXELS, previewScale } from "./previewScale.ts";
@@ -86,6 +87,14 @@ const RESET_MS = 3000;
 const SHARPNESS = 2;
 
 const said = (error: unknown): string => (error instanceof Error ? error.message : String(error));
+
+// Draw grain and local contrast before shrinking onto a card, or both
+// are measured in the card's coarser pixels.
+function needsPreviewScale({ step, settings }: MediaStep): boolean {
+  if (step !== "color-grading") return step === "film";
+  const look = parseAdjustments(settings)?.[0];
+  return look?.filter === "color-grading" && look.grading.detail !== 0;
+}
 
 export function createMediaRenderer(
   files: MediaFiles,
@@ -244,13 +253,10 @@ export function createMediaRenderer(
     return bySource;
   }
 
-  // Film is measured in pixels of the full picture, so it is drawn at the
-  // preview's size and shrunk onto the card: at the card's own its grain would
-  // be too coarse. Any other step looks the same at every size.
   function scaleFor(source: string, chains: readonly Chain[], picture: LoadedPicture, most: number): number {
     const top = Math.min(picture.scale ?? 1, previewScale(picture.width, picture.height, most));
     let scale = top;
-    if (!chains.some(({ steps }) => steps.some(({ step }) => step === "film"))) {
+    if (!chains.some(({ steps }) => steps.some(needsPreviewScale))) {
       const needed = Math.max(...chains.flatMap((chain) => chain.cards.map((card) => room(card, picture))));
       while (scale / 2 >= needed) scale /= 2;
     }

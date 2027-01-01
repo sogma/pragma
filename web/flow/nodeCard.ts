@@ -104,6 +104,7 @@ import type {
   FlowReadResult,
   SpaceTreeNode,
 } from "../core/apiClient.ts";
+import type { GradingPresets } from "../lib/canvasGrading.ts";
 import { openColorPicker } from "../lib/colorPicker.ts";
 import { type Disposable, toDisposable } from "../lib/disposable.ts";
 import { createInlineError } from "../lib/inlineError.ts";
@@ -407,6 +408,7 @@ export interface NodeCardDeps {
   modelFields: ModelFields;
   // The menu a select widget's picker opens.
   contextMenu: ContextMenuService;
+  gradingPresets: GradingPresets;
   // A Generate node's Generate, a Button's Run or a Save Image's Save, or the
   // Stop of what it started.
   generate(nodeId: string): void;
@@ -794,6 +796,7 @@ export function createNodeCards(deps: NodeCardDeps): NodeCards {
           ...common,
           previewResult: deps.previewResult,
           contextMenu: deps.contextMenu,
+          gradingPresets: deps.gradingPresets,
           lutFile: (found) => pickers.createLutFilePicker(node, found),
         })
       : createVolumeCard(node, common);

@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import type { AdjustmentLayerLook } from "../../src/protocol/canvasFile.ts";
 import { adjustmentChange } from "../../src/protocol/canvasFile.ts";
 import { DEFAULT_FILM } from "../../src/protocol/canvasFilm.ts";
+import { DEFAULT_GRADING } from "../../src/protocol/colorGrading.ts";
 import { DEFAULT_LEVELS } from "../../src/protocol/levels.ts";
 import { lookLut } from "../../src/protocol/looks.ts";
 import { adjustMedia, lutFilesOf, stepChange, stepsOf, throughLutFile } from "../../src/protocol/mediaSteps.ts";
@@ -26,6 +27,10 @@ const LOOKS: Record<AdjustmentLayerLook["filter"], AdjustmentLayerLook> = {
     },
   },
   "channel-mixer": { filter: "channel-mixer", mixer: { r: [80, 20, 0, 0], b: [0, 30, 70, -5] } },
+  "color-grading": {
+    filter: "color-grading",
+    grading: { ...DEFAULT_GRADING, shadows: { hue: 200, strength: 25, saturation: 100, luminance: 0 }, detail: 50 },
+  },
   lut: { filter: "lut", lut: "panchromatic" },
   vignette: { filter: "vignette", vignette: { color: "#205e91", amount: 80, size: 60, softness: 40 } },
   film: { filter: "film", film: { ...DEFAULT_FILM, seed: 7 } },
@@ -64,6 +69,7 @@ describe("an adjustment as a step", () => {
         "levels(rgb(20 1.4 230 0 255)) 92c6be43fc66",
         "curves(rgb(0 0, 64 40, 255 255)) c7c36d776297",
         "channel-mixer(r(80 20 0 0) b(0 30 70 -5)) 8a58c9634963",
+        "color-grading(shadows(200 25 100 0) tone(1 0 50 0)) bb12f8299901",
         "lut(panchromatic) 54e0e62a784c",
         "vignette(#205e91 80 60 40) 4f562d5a1b14",
         "film(unbacked 35 softness(22) grain(42 1.1 38 22 7) halation(68 18 65 #ff4821) bloom(23 40 73)) 2d67f97ec12c",
@@ -81,6 +87,7 @@ describe("an adjustment as a step", () => {
       { filter: "levels", levels: {} },
       { filter: "curves", curves: {} },
       { filter: "channel-mixer", mixer: {} },
+      { filter: "color-grading", grading: DEFAULT_GRADING },
       { filter: "lut", lut: "" },
       { filter: "vignette", vignette: { color: "#205e91", amount: 0, size: 60, softness: 40 } },
       { filter: "film", film: { ...DEFAULT_FILM, grain: 0, softness: 0, halation: 0, bloom: 0 } },

@@ -1,0 +1,201 @@
+.canvas-grading-presets {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 6px;
+}
+
+.canvas-grading-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 4px 12px;
+}
+
+.canvas-grading-zone {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+}
+
+.canvas-grading-caption {
+  position: relative;
+  z-index: 1;
+  display: flex;
+  align-items: center;
+  border-radius: var(--control-radius);
+  color: var(--text-secondary);
+}
+
+.canvas-grading-caption .flat-button {
+  color: inherit;
+  font-size: var(--control-font-size);
+  font-weight: 500;
+  min-height: 24px;
+  line-height: 1.2;
+  padding: 3px 9px 3px 2px;
+}
+
+.canvas-grading-caption:has(.flat-button[aria-pressed="true"]) {
+  color: var(--color-accent);
+  background: var(--color-accent-bg);
+}
+
+.canvas-grading-caption .flat-button[aria-pressed="true"]:hover {
+  color: inherit;
+  background: none;
+}
+
+.canvas-grading-dot {
+  width: 24px;
+  height: 24px;
+  padding: 0;
+  border-radius: 50%;
+  touch-action: none;
+  -webkit-touch-callout: none;
+}
+
+.canvas-grading [data-range="midtones"] {
+  --range-swatch: var(--color-scope-text);
+}
+
+.canvas-grading [data-range="global"] {
+  --range-swatch: linear-gradient(90deg, var(--color-scope-ground), var(--slider-knob-bg));
+}
+
+.canvas-grading [data-range="shadows"] {
+  --range-swatch: var(--color-scope-ground);
+}
+
+.canvas-grading [data-range="highlights"] {
+  --range-swatch: var(--slider-knob-bg);
+}
+
+.canvas-grading-swatch,
+.canvas-grading-dot::before {
+  width: 14px;
+  height: 14px;
+  border-radius: 50%;
+  border: 1px solid var(--text-secondary);
+  background: var(--range-swatch);
+  box-shadow: 0 0 0 1px var(--swatch-ring);
+}
+
+.canvas-grading-dot::before {
+  content: "";
+  box-sizing: border-box;
+  width: 11px;
+  height: 11px;
+}
+
+.canvas-grading-dot:focus-visible {
+  outline: none;
+}
+
+.canvas-grading-dot:is(:focus-visible, [aria-pressed="true"])::before {
+  outline: 2px solid var(--color-accent);
+  outline-offset: 2px;
+}
+
+@media (hover: hover) {
+  .canvas-grading-dot:hover::before {
+    outline: 1.5px solid var(--color-accent);
+    outline-offset: 2px;
+  }
+}
+
+.canvas-grading-dot[aria-pressed="true"] {
+  background: var(--color-accent-bg);
+}
+
+.canvas-grading-wheel {
+  width: min(calc(100% - 4px), 164px);
+  margin-block: -4px;
+  padding: 0;
+  background: none;
+  border: 0;
+  border-radius: 50%;
+  cursor: default;
+}
+
+.canvas-grading-wheel:focus-visible {
+  outline: 2px solid var(--color-accent);
+  outline-offset: 2px;
+}
+
+.canvas-grading-wheel .color-wheel-canvas {
+  pointer-events: none;
+}
+
+.canvas-grading-wheel .color-wheel-knob {
+  width: 8px;
+  height: 8px;
+  background: var(--slider-knob-bg);
+}
+
+html.dragging-grading-wheel,
+html.dragging-grading-wheel * {
+  /* biome-ignore lint/complexity/noImportantStyles: keep the cursor hidden over other controls during a captured drag. */
+  cursor: none !important;
+}
+
+.canvas-grading-title {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  margin: 0 auto 0 0;
+  font-size: var(--ui-font-size);
+  font-weight: 600;
+}
+
+.canvas-grading-glyph {
+  width: 16px;
+  height: 16px;
+  background-color: var(--text-secondary);
+  mask: var(--glyph) center / contain no-repeat;
+}
+
+.canvas-grading .number-box {
+  min-height: 28px;
+}
+
+.canvas-grading .field-mark {
+  font-size: var(--control-font-size);
+}
+
+.canvas-grading [data-field="rotation"] {
+  grid-column: 1 / -1;
+}
+
+@container layer-settings (width < 320px) {
+  .canvas-grading .number-box {
+    gap: 3px;
+    padding-inline: 6px;
+  }
+
+  .canvas-grading :is(.field-mark, .number-box-input) {
+    font-size: var(--small-font-size);
+  }
+}
+
+@container layer-settings (width < 288px) {
+  .canvas-grading :is([data-field="detail"], [data-field="black"]) {
+    grid-column: 1 / -1;
+  }
+}
+
+@container layer-settings (width < 264px) {
+  .canvas-grading .canvas-section-numbers:has(> [data-field="strength"]) {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+@container layer-settings (width < 240px) {
+  .canvas-grading-grid {
+    column-gap: 4px;
+  }
+
+  .canvas-grading-caption .flat-button {
+    padding-inline: 0 4px;
+    font-size: var(--small-font-size);
+  }
+}

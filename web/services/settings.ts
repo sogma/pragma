@@ -267,6 +267,7 @@ export const canvasWand = createToolSetting("pragma:canvas-wand", readWand);
 // them.
 export const canvasLastLine = createStringSetting("pragma:canvas-line");
 export const canvasLastPath = createStringSetting("pragma:canvas-path");
+export const gradingPresets = createStringSetting("pragma:color-grading-presets");
 export const canvasPen = createToolSetting("pragma:canvas-pen", readPen);
 // Whether a pen that reports pressure was ever used here: no browser says
 // that one is there before it touches.

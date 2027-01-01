@@ -21,6 +21,7 @@ import {
 import { DEFAULT_FILM, FILM_EMULSIONS, type LayerFilm } from "../../src/protocol/canvasFilm.ts";
 import { parseGradient } from "../../src/protocol/canvasGradient.ts";
 import type { ChannelMixer } from "../../src/protocol/channelMixer.ts";
+import { DEFAULT_GRADING } from "../../src/protocol/colorGrading.ts";
 import { parseFlowFile } from "../../src/protocol/flowFile.ts";
 import { canvasPinLayers, loadCanvasConfig } from "../../src/protocol/loadCanvasNode.ts";
 import { imageMediaTypeForPath } from "../../src/protocol/types.ts";
@@ -3658,6 +3659,114 @@ test("draws shapes alike in the editor, from disk and as its PNG, a stroke along
   await expect(angle).toHaveValue("0°");
 });
 
+test("previews a Color grading range, keeps one wheel drag as one edit and reopens its preset", async ({
+  page,
+  request,
+}) => {
+  const root = await spaceRoot(request);
+  const folder = `canvas-${Date.now()}`;
+  left = { folder };
+  const canvasPath = `${folder}/grade.canvas.html`;
+  const width = 120;
+  const height = 80;
+  await put(root, `${folder}/gray.png`, await solid("#808080", width, height));
+  const layers: CanvasLayer[] = [{ name: "Gray", src: "gray.png", x: 0, y: 0, opacity: 1 }];
+  await put(root, canvasPath, newCanvasHtml({ width, height, layers }, canvasPath));
+  const text = fileText(root, canvasPath);
+  await keepLive(page);
+  await page.emulateMedia({ colorScheme: "dark" });
+  await page.goto("/");
+  await noteTabs(page);
+  const center = [[0.5, 0.5]] as const;
+  const plain = await inEditor(page, canvasPath, center, 1);
+  const rows = await canvasPanels(page);
+  await page.locator(".canvas-view .canvas-layers-add").click();
+  await page.locator(".context-menu .has-submenu", { hasText: "Adjustment" }).hover();
+  await page.getByRole("menuitem", { name: "Color grading", exact: true }).click();
+  const fields = page.locator("#inspector-controls .canvas-grading");
+  const wheel = fields.getByRole("button", { name: "Midtones color wheel" });
+  const strength = fields.getByRole("textbox", { name: "Tint strength" });
+  const box = page.locator(".editor-canvas .canvas-box");
+  const seen = async () => sample(await box.screenshot(), center);
+  await expect.poll(text).toContain('data-settings="neutral"');
+  const neutral = await text();
+  const [hue, tint, saturation, luminance] = await Promise.all(
+    ["Hue", "Tint strength", "Saturation", "Luminance"].map((name) =>
+      fields.getByRole("textbox", { name, exact: true }).evaluate((field) => field.getBoundingClientRect().top),
+    ),
+  );
+  expect(hue).toBe(tint);
+  expect(saturation).toBe(luminance);
+  expect(saturation).toBeGreaterThan(hue);
+  const tone = fields.getByRole("button", { name: "Color & tone", exact: true });
+  const temperature = fields.getByRole("textbox", { name: "Temperature" });
+  await expect(temperature).toBeVisible();
+  await tone.click();
+  await expect(temperature).toBeHidden();
+  await expect(fields.getByRole("textbox", { name: "Balance" })).toBeVisible();
+  await tone.press("Enter");
+  await expect(temperature).toBeVisible();
+  await wheel.hover();
+  const bounds = await wheel.boundingBox();
+  if (!bounds) throw new Error("Missing midtones wheel");
+  await page.mouse.down();
+  await page.mouse.move(Math.round(bounds.x + bounds.width / 2) - 80, Math.round(bounds.y + bounds.height / 2), {
+    steps: 5,
+  });
+  await expect(wheel).toHaveCSS("cursor", "none");
+  await expect(strength).toHaveValue("20%");
+  const color = await seen();
+  expect(color[0][0]).toBeGreaterThan(color[0][2] + 12);
+  expect(await text()).toBe(neutral);
+  await page.mouse.up();
+  await expect.poll(text).toContain("midtones(");
+  const saved = await text();
+  const png = await asPng(request, canvasPath, center);
+  expectNear(color, png, "the Color grading preview");
+  expectNear(await fromDisk(page, path.join(root, canvasPath), center), png, "the standalone grade");
+  await page.keyboard.press("ControlOrMeta+z");
+  await expect.poll(text).toBe(neutral);
+  await page.keyboard.press("ControlOrMeta+Shift+z");
+  await expect.poll(text).toBe(saved);
+  await fields.getByRole("button", { name: "Preview shadows" }).hover();
+  await page.mouse.down();
+  const [r, g, b] = (await seen())[0];
+  expect(r).toBeLessThan(10);
+  expect([r, g]).toEqual([g, b]);
+  await page.mouse.up();
+  expect(await seen()).toEqual(color);
+  expect(await text()).toBe(saved);
+
+  const picker = fields.getByRole("button", { name: /Color grading preset/ });
+  await picker.click();
+  await page.getByRole("menuitem", { name: "Save preset…" }).click();
+  const dialog = page.getByRole("dialog", { name: "Save Color grading preset" });
+  await dialog.getByRole("textbox").fill("Golden hour");
+  await dialog.getByRole("button", { name: "Save", exact: true }).click();
+  await expect(picker).toHaveText("Golden hour");
+  await rows.first().getByRole("button", { name: "Hide Color grading" }).click();
+  expect(await seen()).toEqual(plain);
+  await rows.first().getByRole("button", { name: "Show Color grading" }).click();
+  await expect.poll(text).toBe(saved);
+  await page.emulateMedia({ colorScheme: "light" });
+  await page.reload();
+  await expect(page.locator("html")).toHaveAttribute("data-theme", "light");
+  await canvasPanels(page);
+  await rows.first().locator(".canvas-layer-name").click();
+  await expect(picker).toHaveText("Golden hour");
+  await expect(strength).toHaveValue("20%");
+  expect(await seen()).toEqual(color);
+
+  await rows.first().click({ button: "right" });
+  await page.getByRole("menuitem", { name: "Duplicate", exact: true }).click();
+  await expect(rows).toHaveCount(3);
+  await expect(strength).toHaveValue("20%");
+  await rows.first().click({ button: "right" });
+  await page.getByRole("menuitem", { name: "Lock", exact: true }).click();
+  await expect(wheel).toBeDisabled();
+  await expect(picker).toBeDisabled();
+});
+
 test("previews Film on an image, keeps its grain edits across formats and draws the halo in all three pictures", async ({
   page,
   request,
@@ -4369,6 +4478,10 @@ test("draws a layer's own adjustments alike in the editor, from disk and as its 
     [0, 255],
     [255, 0],
   ];
+  const grading = {
+    ...DEFAULT_GRADING,
+    global: { ...DEFAULT_GRADING.global, hue: 180, strength: 100, saturation: 0 },
+  };
   const layers: CanvasLayer[] = [
     square("red.png", 10, [{ filter: "invert", amount: 100 }], {
       stroke: { width: 4, color: "#0000ff", position: "outside" },
@@ -4390,6 +4503,7 @@ test("draws a layer's own adjustments alike in the editor, from disk and as its 
     // Hard ovals: the picture's own box puts its middle point past a small
     // one, and the canvas the group's past a large one.
     square("warm.png", 115, [{ filter: "vignette", vignette: { color: "#287acd", amount: 50, size: 0, softness: 1 } }]),
+    square("warm.png", 55, [{ filter: "color-grading", grading }], { y: 1, name: "Graded" }),
     {
       kind: "group",
       name: "Darkened",
@@ -4413,6 +4527,7 @@ test("draws a layer's own adjustments alike in the editor, from disk and as its 
   // map the warm square's brightest and darkest channels to 15 and 225.
   const at = (x: number, y: number) => [(x + 0.5) / 160, (y + 0.5) / 40] as const;
   const points = [8, 16, 32, 46, 61, 76, 91, 106, 121, 136, 143, 151].map((x) => at(x, 20));
+  points.push(at(61, 7));
   const wanted: Rgb[] = [
     BLUE,
     [0, 255, 255],
@@ -4426,6 +4541,7 @@ test("draws a layer's own adjustments alike in the editor, from disk and as its 
     [0, 255, 255],
     [255, 255, 255],
     [128, 0, 0],
+    [44, 141, 141],
   ];
   expectNear(await asPng(request, canvasPath, points), wanted, "the PNG");
   await page.goto("/");

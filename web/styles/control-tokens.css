@@ -20,6 +20,11 @@
   --channel-red: #ff0000;
   --channel-green: #31bc51;
   --channel-blue: #006cff;
+  --temperature-cool: #448dff;
+  --temperature-warm: #ffac3f;
+  --tint-green: #34ce79;
+  --tint-magenta: #f35bc6;
+  --white-balance-neutral: #a3a3a3;
 }
 
 /* The dark themes fill a switch with colors nearly as light as a white knob,

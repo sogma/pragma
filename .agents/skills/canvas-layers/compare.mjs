@@ -23,6 +23,7 @@ import { DEFAULT_FILM } from "../../../src/protocol/canvasFilm.ts";
 import { ARROWHEADS, LINE_DIRECTIONS, LINE_STYLES } from "../../../src/protocol/canvasLine.ts";
 import { SHAPES } from "../../../src/protocol/canvasShape.ts";
 import { parseMixer } from "../../../src/protocol/channelMixer.ts";
+import { GRADING_PRESETS, parseGrading } from "../../../src/protocol/colorGrading.ts";
 import { parseCurves } from "../../../src/protocol/curves.ts";
 import { parseLevels } from "../../../src/protocol/levels.ts";
 import { canvasPicture, findCanvas } from "../../../src/server/canvasPicture.ts";
@@ -56,6 +57,11 @@ const LOOKS = {
   curves: { filter: "curves", curves: parseCurves("rgb(0 0, 64 40, 192 215, 255 255) r(0 20, 255 235)") },
   "channel-mixer": { filter: "channel-mixer", mixer: parseMixer("r(60 -40 90 5) g(20 70 0 -8) b(0 130 -30 0)") },
   "channel-mixer gray": { filter: "channel-mixer", mixer: parseMixer("gray(120 -60 50 -10)") },
+  grading: { filter: "color-grading", grading: GRADING_PRESETS[1].grading },
+  "grading tone": {
+    filter: "color-grading",
+    grading: parseGrading("midtones(30 12 70 7) color(12 -9 15) tone(1.14 -0.05 32 -0.03)"),
+  },
   panchromatic: { filter: "lut", lut: "panchromatic" },
   vignette: { filter: "vignette", vignette: { color: "#000000", amount: 80, size: 60, softness: 40 } },
   film: { filter: "film", film: { ...DEFAULT_FILM, grainOff: true } },
@@ -79,6 +85,14 @@ function cases() {
   own("film between looks", { adjustments: [LOOKS.invert, LOOKS.film, LOOKS.panchromatic] });
   for (const blend of BLEND_MODES.filter((mode) => mode !== "plus-lighter"))
     over(`layer film in ${blend}`, { kind: "adjustment", name: "Film", opacity: 0.6, blend, ...LOOKS.film });
+  for (const blend of BLEND_MODES.filter((mode) => mode !== "plus-lighter"))
+    over(`layer grading in ${blend}`, {
+      kind: "adjustment",
+      name: "Color grading",
+      opacity: 0.6,
+      blend,
+      ...LOOKS.grading,
+    });
   for (const edges of ["soft", "keep"]) {
     own(`blur ${edges}`, { blur: { radius: 6, edges } });
     for (const blend of BLEND_MODES) own(`blur ${edges} ${blend}`, { blur: { radius: 6, edges, blend, opacity: 0.6 } });

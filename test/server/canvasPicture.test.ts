@@ -21,6 +21,7 @@ import {
 } from "../../src/protocol/canvasFile.ts";
 import { DEFAULT_FILM } from "../../src/protocol/canvasFilm.ts";
 import { MAX_MODEL_BYTES } from "../../src/protocol/canvasObject.ts";
+import { DEFAULT_GRADING } from "../../src/protocol/colorGrading.ts";
 import {
   canvasCopy,
   canvasExport,
@@ -115,6 +116,19 @@ describe("a canvas's picture version", () => {
       isolation: "isolate",
       opacity: 1,
       layers: [{ ...dot, color: "#ffffff", opacity: 1, adjustments: [look] }],
+    });
+  });
+
+  it("distinguishes color grading from a picture that omitted it", async () => {
+    const look = { filter: "color-grading", grading: { ...DEFAULT_GRADING, temperature: 45 } } as const;
+    await expectDistinctVersion({ kind: "adjustment", name: "Warm", opacity: 1, ...look });
+    await expectDistinctVersion({
+      kind: "group",
+      name: "Warm",
+      isolation: "isolate",
+      opacity: 1,
+      layers: [],
+      adjustments: [look],
     });
   });
 
@@ -1063,6 +1077,39 @@ describe("a canvas's vignettes", () => {
     expect(normal.data).toEqual([102, 102, 102, 128]);
     const dark = await pixel("poster.canvas.html", [{ ...adjustment, blend: "multiply" }, layer("art.png")]);
     expect(dark.data).toEqual([41, 41, 41, 255]);
+  });
+});
+
+describe("a canvas's color grading", () => {
+  it("reads past the crop for each successive midtone detail pass", async () => {
+    // Only the last pixel is visible. The white one reaches it through two
+    // passes, each reading two pixels further left.
+    const row = Buffer.from([255, 128, 128, 128, 128].flatMap((v) => [v, v, v]));
+    await put(
+      "stripe.png",
+      await sharp(row, { raw: { width: 5, height: 1, channels: 3 } })
+        .png()
+        .toBuffer(),
+    );
+    const look = { filter: "color-grading", grading: { ...DEFAULT_GRADING, detail: 100 } } as const;
+    const stripe = layer("stripe.png", { x: -4, opacity: 0.5 });
+    const read = async (adjustments: (typeof look)[]) =>
+      (await pixel("poster.canvas.html", [{ ...stripe, adjustments }])).data;
+    expect(await read([look])).toEqual([128, 128, 128, 128]);
+    expect(await read([look, look])).toEqual([129, 129, 129, 128]);
+  });
+
+  it("desaturates on an adjustment layer and on the image itself, retaining the image's alpha", async () => {
+    await put("art.png", await solid("#ff0000", 1, 1));
+    const grading = { ...DEFAULT_GRADING, global: { ...DEFAULT_GRADING.global, saturation: 0 } };
+    const look = { filter: "color-grading", grading } as const;
+    const over = await pixel("poster.canvas.html", [
+      { kind: "adjustment", name: "Grade", opacity: 1, ...look },
+      layer("art.png"),
+    ]);
+    expect(over.data).toEqual([54, 54, 54, 255]);
+    const own = await pixel("poster.canvas.html", [layer("art.png", { opacity: 0.5, adjustments: [look] })]);
+    expect(own.data).toEqual([54, 54, 54, 128]);
   });
 });
 

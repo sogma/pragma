@@ -14,6 +14,7 @@ import {
   newCanvasHtml as writeNewCanvas,
 } from "../../../../src/protocol/canvasFile.ts";
 import type { ChannelMixer } from "../../../../src/protocol/channelMixer.ts";
+import { DEFAULT_GRADING } from "../../../../src/protocol/colorGrading.ts";
 import { fetchThreadReviewOriginal } from "../../../../web/core/apiClient.ts";
 import type { ProposalLines, ProposalOutcome } from "../../../../web/editProposal.ts";
 import { BRUSH_DEFAULTS, CLONE_STAMP_DEFAULTS, ERASER_DEFAULTS } from "../../../../web/lib/brushSettings.ts";
@@ -383,6 +384,35 @@ describe("a canvas pending in the sandbox", () => {
     show("changes");
     press("Sky");
     expect(said()).toEqual(["Vignette color", "#000000 → #336699", "Vignette amount", "50% → 10%"]);
+  });
+
+  it("identifies the range and individual Color grading settings that changed", async () => {
+    const graded = (strength: number, detail: number) =>
+      changed(WAS, (layers) =>
+        layers.map((layer) =>
+          layer.name === "Sky"
+            ? {
+                ...layer,
+                adjustments: [
+                  {
+                    filter: "color-grading",
+                    grading: { ...DEFAULT_GRADING, highlights: { ...DEFAULT_GRADING.highlights, strength }, detail },
+                  },
+                ],
+              }
+            : layer,
+        ),
+      );
+    spaceCopy.mockResolvedValue({ setId: "set", text: graded(10, 0), outdated: false });
+    const { show, press, said } = await pending(graded(35, -25));
+    show("changes");
+    press("Sky");
+    expect(said()).toEqual([
+      "Color grading highlights tint strength",
+      "10% → 35%",
+      "Color grading midtone detail",
+      "0 → -25",
+    ]);
   });
 
   it("names what each channel of an image's mixer took before and takes now", async () => {

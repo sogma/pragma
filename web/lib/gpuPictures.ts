@@ -1,8 +1,9 @@
 // Draws a chain's steps on the GPU. Each picture is kept in 16-bit floats, its
 // colors premultiplied and its first row first, and rounded once, onto a card.
-// The math is recolor.ts's and filmPixels.ts's, which the server draws by.
+// The server draws by the same math, including the blur at transparent edges.
 import { rgbOf } from "../../src/protocol/canvasColor.ts";
 import type { FilmFrame } from "../../src/protocol/filmPixels.ts";
+import { gradingMatrix, gradingTable, LUMA } from "../../src/protocol/gradingPixels.ts";
 import type { Lut } from "../../src/protocol/lutFile.ts";
 import type { ColorChange } from "../../src/protocol/pictureStack.ts";
 import type { Vignette } from "../../src/protocol/vignette.ts";
@@ -19,7 +20,7 @@ interface GpuPicture {
   floats: boolean;
 }
 
-// A program changing each pixel's straight color by itself.
+// A program changing each pixel's straight color while keeping its alpha.
 const recolored = (changed: string) => `#version 300 es
 precision highp float;
 precision highp int;
@@ -62,6 +63,39 @@ vec3 changed(vec3 color) {
     }
   }
   return color;
+}`);
+
+const GRADING = recolored(`
+uniform sampler2D tones;
+uniform vec3 rotation[3];
+uniform float detail;
+const vec3 luma = vec3(${LUMA.join(", ")});
+float blurredLuma() {
+  const float kernel[5] = float[5](1.0, 4.0, 6.0, 4.0, 1.0);
+  ivec2 size = textureSize(source, 0);
+  vec4 sum = vec4(0.0);
+  for (int y = -2; y <= 2; y++) {
+    for (int x = -2; x <= 2; x++) {
+      ivec2 at = ivec2(gl_FragCoord.xy) + ivec2(x, y);
+      if (any(lessThan(at, ivec2(0))) || any(greaterThanEqual(at, size))) continue;
+      sum += texelFetch(source, at, 0) * kernel[x + 2] * kernel[y + 2];
+    }
+  }
+  return dot(sum.rgb, luma) / sum.a;
+}
+vec3 changed(vec3 color) {
+  float y = dot(color, luma);
+  int low = min(int(y * 255.0), 254);
+  vec4 a = texelFetch(tones, ivec2(low, 0), 0);
+  vec4 b = texelFetch(tones, ivec2(low + 1, 0), 0);
+  vec4 tone = mix(a, b, y * 255.0 - float(low));
+  vec3 turned = vec3(dot(rotation[0], color), dot(rotation[1], color), dot(rotation[2], color));
+  float local = 0.0;
+  if (detail != 0.0) {
+    float diff = y - blurredLuma();
+    local = detail * 4.0 * y * (1.0 - y) * diff / (1.0 + 25.0 * diff * diff);
+  }
+  return y + tone.a * (turned - y) + tone.rgb + local;
 }`);
 
 // The cube's outermost points are texel centers, half a texel in from its
@@ -181,11 +215,12 @@ function build(gl: WebGL2RenderingContext, surface: OffscreenCanvas) {
   const film = createFilmPasses(gl, true);
   const matrices = program(gl, MATRICES, ["source"]);
   const curves = program(gl, CURVES, ["source", "curves"]);
+  const grading = program(gl, GRADING, ["source", "tones"]);
   const lookup = program(gl, LUT, ["source", "cube"]);
   const vignette = program(gl, VIGNETTE, ["source"]);
   const show = program(gl, SHOW, ["source"]);
   const target = gl.createFramebuffer();
-  if (!film || !matrices || !curves || !lookup || !vignette || !show || !target) return undefined;
+  if (!film || !matrices || !curves || !grading || !lookup || !vignette || !show || !target) return undefined;
   const samples = smoothTexture(gl);
   // Read a value at a time: a 32-bit float texture has no smooth reading.
   gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.NEAREST);
@@ -251,6 +286,12 @@ function build(gl: WebGL2RenderingContext, surface: OffscreenCanvas) {
       gl.useProgram(curves?.linked ?? null);
       bind(samples, 1);
       gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA32F, 256, turns, 0, gl.RGBA, gl.FLOAT, values);
+    } else if ("grading" in change) {
+      gl.useProgram(grading?.linked ?? null);
+      gl.uniform3fv(grading?.location("rotation") ?? null, gradingMatrix(change.grading).flat());
+      gl.uniform1f(grading?.location("detail") ?? null, change.grading.detail / 100);
+      bind(samples, 1);
+      gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA32F, 256, 1, 0, gl.RGBA, gl.FLOAT, gradingTable(change.grading));
     } else if ("lut" in change) {
       const { domainMin, domainMax } = change.lut;
       const cube = cubeOf(change.lut);

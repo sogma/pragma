@@ -121,6 +121,7 @@
   --node-glyph: var(--icon-brightness);
 }
 
+[data-node-type="colorGrading"],
 [data-node-type="hueSaturation"] {
   --node-glyph: var(--icon-hue);
 }

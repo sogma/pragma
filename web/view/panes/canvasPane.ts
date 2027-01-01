@@ -44,6 +44,7 @@ import type {
   BlendMode,
   CanvasBrightnessContrastLayer,
   CanvasChannelMixerLayer,
+  CanvasColorGradingLayer,
   CanvasCurvesLayer,
   CanvasFillLayer,
   CanvasFilmLayer,
@@ -390,6 +391,7 @@ import { type ContextCanvasMode, contextCanvasMode, contextView } from "../../se
 import { type CurveChoice, createCurvePresetPicker } from "../../services/curvePresetPicker.ts";
 import { type DialogService, dialogsOver } from "../../services/dialog.ts";
 import type { EditorPane, EditorPaneDescriptor, OpenContext, PaneGroup } from "../../services/editorPanes.ts";
+import { createGradingPresets } from "../../services/gradingPresets.ts";
 import { currentPlatform, type KeybindingRegistry } from "../../services/keybindings.ts";
 import { type LayerSolids, layerSolids } from "../../services/layerSolids.ts";
 import { createLinkedFrom, type LinkedFromDeps } from "../../services/linkedFrom.ts";
@@ -507,6 +509,7 @@ type LayerChange = Partial<
   Partial<Pick<CanvasLevelsLayer, "levels">> &
   Partial<Pick<CanvasCurvesLayer, "curves">> &
   Partial<Pick<CanvasChannelMixerLayer, "mixer">> &
+  Partial<Pick<CanvasColorGradingLayer, "grading">> &
   Partial<Pick<CanvasLutLayer, "lut">> &
   Partial<Pick<CanvasFilmLayer, "film">> &
   Partial<Pick<CanvasVignetteLayer, "vignette">> &
@@ -6475,7 +6478,7 @@ export function createCanvasPane(
       insertAt(layers, at, { kind: "adjustment", name: freeName(label), opacity: 1, ...look }),
     );
     select(at);
-    if (look.filter === "levels" || look.filter === "curves" || look.filter === "film") revealSettings();
+    if (["levels", "curves", "color-grading", "film"].includes(look.filter)) revealSettings();
   }
 
   // Opens the settings and brings `part` of them into view.
@@ -7493,7 +7496,7 @@ export function createCanvasPane(
       const thumb = el("span", "canvas-layer-thumb adjustment");
       const canvas = miniature();
       const glyph = el("span", "canvas-layer-adjustment-glyph");
-      if (["lut", "levels", "curves", "channel-mixer", "vignette", "film"].includes(layer.filter)) {
+      if (["lut", "levels", "curves", "channel-mixer", "color-grading", "vignette", "film"].includes(layer.filter)) {
         glyph.classList.add(layer.filter);
       }
       canvas.append(glyph);
@@ -8866,7 +8869,13 @@ export function createCanvasPane(
         const look = found();
         if (!look) return;
         const { at, index, layer } = look;
-        const next = replaceAt(layers, at, { ...layer, ...lookFields(layer, index, change) } as CanvasLayer);
+        const mask = "grading" in change && change.grading.preview;
+        const fields = lookFields(layer, index, change);
+        const next = replaceAt(layers, at, {
+          ...layer,
+          ...fields,
+          ...(mask && index === undefined ? { blend: "normal", opacity: 1, hidden: false } : {}),
+        } as CanvasLayer);
         const key = pathKey(at);
         if ("film" in change && filmStage.preview(key, index, change.film)) {
           loading.dropTile();
@@ -8942,6 +8951,7 @@ export function createCanvasPane(
   function adjustmentSettings(target: () => LookTarget, filter: PanelLook): LookSettings {
     const { element, show, sample, dispose } = createAdjustmentFields(filter, {
       ...lookEdits(target, filter),
+      gradingPresets: createGradingPresets(() => dialogsOver(deps.dialog(), group.element)),
       contextMenu: deps.contextMenu,
       filmDetail: filmStage.detail,
       cancel: () => drawStage(),

@@ -2,6 +2,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { AdjustmentLayerLook } from "../../../src/protocol/canvasFile.ts";
 import { DEFAULT_FILM } from "../../../src/protocol/canvasFilm.ts";
+import { DEFAULT_GRADING } from "../../../src/protocol/colorGrading.ts";
 import { adjustMedia, throughLutFile } from "../../../src/protocol/mediaSteps.ts";
 import { fileMedia, type Media, mediaAfter } from "../../../src/protocol/mediaValue.ts";
 import { changeVolume } from "../../../src/protocol/volume.ts";
@@ -225,6 +226,17 @@ describe("live pictures", () => {
       "change film 2365×1774",
       "show filmed 600×450",
     ]);
+  });
+
+  it("grades at the card's size until the adjustment needs neighboring pixels", async () => {
+    const { card, said } = setup();
+    const grade = (detail: number) =>
+      adjustMedia(PHOTO, { filter: "color-grading", grading: { ...DEFAULT_GRADING, temperature: 10, detail } });
+    const shown = card("grade");
+    shown.show(grade(0));
+    expect(await said()).toEqual(["load 1182×887", "change grading 1182×887", "show grade 600×450"]);
+    shown.show(grade(50));
+    expect(await said()).toEqual(["load 2365×1774", "change grading 2365×1774", "show grade 600×450"]);
   });
 
   it("follows a card that grows", async () => {

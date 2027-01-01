@@ -8,7 +8,7 @@ import {
   adjustmentLook,
   lutPathOf,
 } from "../../src/protocol/adjustmentNodes.ts";
-import { type AdjustmentLayerLook, adjustValue } from "../../src/protocol/canvasFile.ts";
+import { type AdjustmentLayerLook, adjustValue, lookFilter } from "../../src/protocol/canvasFile.ts";
 import { isBuiltInLook } from "../../src/protocol/looks.ts";
 import { adjustMedia, throughLutFile } from "../../src/protocol/mediaSteps.ts";
 import { fileMedia, isMediaStep, type Media } from "../../src/protocol/mediaValue.ts";
@@ -20,6 +20,7 @@ import {
   createAdjustmentFields,
   type LookChange,
 } from "../lib/adjustmentFields.ts";
+import type { GradingPresets } from "../lib/canvasGrading.ts";
 import { el } from "../lib/dom.ts";
 import { samplePixels } from "../lib/lutStage.ts";
 import type { PickerMenus } from "../lib/picker.ts";
@@ -30,6 +31,7 @@ import type { LutFilePicker, PickerDeps } from "./pickers.ts";
 
 export interface AdjustmentCardDeps {
   contextMenu: PickerMenus;
+  gradingPresets: GradingPresets;
   previewResult: PickerDeps["previewResult"];
   editable: boolean;
   persistGraph(): void;
@@ -50,6 +52,7 @@ export function createAdjustmentCard(
   let look = adjustmentLook(type, node.config);
   // Shown and not kept: a slider being dragged, a look or a LUT file pointed at.
   let tried: AdjustmentLayerLook | Media | undefined;
+  let mask: SVGSVGElement | undefined;
   let received: Media | undefined;
   let file: Media | undefined;
 
@@ -66,7 +69,7 @@ export function createAdjustmentCard(
   }
 
   function draw(): void {
-    const media = gives();
+    const media = mask ? received : gives();
     // With a LUT file still to be read, the last picture stays.
     if (media || !received) shown.show(media);
   }
@@ -79,6 +82,28 @@ export function createAdjustmentCard(
   const changed = (change: LookChange) => look && ({ ...look, ...change } as AdjustmentLayerLook);
 
   function attempt(next: typeof tried): void {
+    // A range mask describes the input. Keep it on this card only, so it
+    // never becomes a step in a picture passed along a wire.
+    if (mask) {
+      mask.remove();
+      mask = undefined;
+      shown.canvas.style.removeProperty("filter");
+      if (!next) {
+        draw();
+        return;
+      }
+    }
+    if (next && "filter" in next && next.filter === "color-grading" && next.grading.preview) {
+      const drawn = lookFilter(next);
+      if (!drawn) return;
+      mask = document.createElementNS("http://www.w3.org/2000/svg", "svg");
+      mask.style.display = "none";
+      mask.innerHTML = drawn.html;
+      wrap.append(mask);
+      shown.canvas.style.filter = `url(#${drawn.id})`;
+      draw();
+      return;
+    }
     tried = next;
     redraw();
   }
@@ -134,6 +159,7 @@ export function createAdjustmentCard(
   } else if (look) {
     const panel = createAdjustmentFields(filter, {
       contextMenu: deps.contextMenu,
+      gradingPresets: deps.gradingPresets,
       preview: (change) => attempt(changed(change)),
       change: keep,
       cancel: () => attempt(undefined),

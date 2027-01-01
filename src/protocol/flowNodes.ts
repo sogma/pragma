@@ -1467,6 +1467,12 @@ const ADJUSTMENTS = {
     "An image with its red, green and blue mixed from one another.",
     ["color", "swap", "monochrome", "black and white"],
   ),
+  colorGrading: adjustmentNode(
+    "colorGrading",
+    "Color grading",
+    "An image with color and brightness adjusted by tonal range.",
+    ["wheels", "shadows", "midtones", "highlights", "white balance"],
+  ),
   lut,
   vignette: adjustmentNode("vignette", "Vignette", "An image with its edges tinted in a chosen color.", [
     "corners",
