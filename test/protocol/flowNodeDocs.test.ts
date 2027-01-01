@@ -202,9 +202,8 @@ describe("docs/flow.md", () => {
       }
 
       // The doc writes a key per slot, `var1Name` to `var10Name`, as `var{N}Name`.
-      it("lists the config keys the registry declares, but those it leaves unlisted", () => {
-        const listed = definition.configKeys.filter((key) => !definition.unlistedKeys?.includes(key));
-        const declared = [...new Set(listed.map((key) => key.replace(/\d+/, "{N}")))];
+      it("lists the config keys the registry declares", () => {
+        const declared = [...new Set(definition.configKeys.map((key) => key.replace(/\d+/, "{N}")))];
         expect(parseConfigKeys(entry.fields.get("Config") ?? "").sort()).toEqual(declared.sort());
       });
 

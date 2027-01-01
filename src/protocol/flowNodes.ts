@@ -214,10 +214,7 @@ export interface FlowNodeTypeDefinition {
   category: FlowNodeCategory;
   // The type works in a Flow that holds it, though no menu offers it and no
   // doc lists it: a clip or a sound it changes only plays on the cards.
-  // `unlistedKeys` are config keys of a listed type that lead there too, which
-  // an editor never sets.
   unlisted?: true;
-  unlistedKeys?: readonly string[];
   // Shown in the inspector's Info tab; changed only when the user agrees to
   // it. No compatibility check reads it.
   version: string;
@@ -1408,13 +1405,12 @@ function adjustmentNode(
     label,
     description,
     category: "Adjustments",
-    keywords: ["adjust", "effect", "filter", "image", ...keywords],
+    keywords: ["adjust", "effect", "filter", "image", "video", "clip", ...keywords],
     version: "1.0",
     live: true,
     ...mediaPins(["image", "video"]),
     configFields: [],
     configKeys: [ADJUST_KEY, MEDIA_KIND_KEY],
-    unlistedKeys: [MEDIA_KIND_KEY],
     settingProblem: (config) => {
       const message = adjustmentProblem(type, config);
       return message === undefined ? undefined : { field: ADJUST_KEY, message };
@@ -1425,7 +1421,7 @@ function adjustmentNode(
 /** The one adjustment that reads a file: a LUT of the space or a library,
  * dragged in as a picture is. */
 const lut: FlowNodeTypeDefinition = {
-  ...adjustmentNode("lut", "LUT", "An image through a LUT file, or one of Pragma's own looks.", [
+  ...adjustmentNode("lut", "LUT", "An image or video through a LUT file, or one of Pragma's own looks.", [
     "look",
     "cube",
     "grade",
@@ -1443,42 +1439,48 @@ const ADJUSTMENTS = {
   brightnessContrast: adjustmentNode(
     "brightnessContrast",
     "Brightness/Contrast",
-    "An image with its brightness and contrast changed.",
+    "An image or video with its brightness and contrast changed.",
     ["exposure", "light", "dark"],
   ),
   hueSaturation: adjustmentNode(
     "hueSaturation",
     "Hue/Saturation",
-    "An image with its hue, saturation and lightness changed.",
+    "An image or video with its hue, saturation and lightness changed.",
     ["color", "tint"],
   ),
-  grayscale: adjustmentNode("grayscale", "Grayscale", "An image in shades of gray.", ["black and white", "monochrome"]),
-  sepia: adjustmentNode("sepia", "Sepia", "An image in sepia tones.", ["brown", "vintage", "tone"]),
-  invert: adjustmentNode("invert", "Invert", "An image with its colors inverted.", ["negative"]),
-  levels: adjustmentNode("levels", "Levels", "An image with its black, gray and white points moved.", [
+  grayscale: adjustmentNode("grayscale", "Grayscale", "An image or video in shades of gray.", [
+    "black and white",
+    "monochrome",
+  ]),
+  sepia: adjustmentNode("sepia", "Sepia", "An image or video in sepia tones.", ["brown", "vintage", "tone"]),
+  invert: adjustmentNode("invert", "Invert", "An image or video with its colors inverted.", ["negative"]),
+  levels: adjustmentNode("levels", "Levels", "An image or video with its black, gray and white points moved.", [
     "histogram",
     "gamma",
     "contrast",
   ]),
-  curves: adjustmentNode("curves", "Curves", "An image with its tones moved along curves.", ["tone", "contrast"]),
+  curves: adjustmentNode("curves", "Curves", "An image or video with its tones moved along curves.", [
+    "tone",
+    "contrast",
+  ]),
   channelMixer: adjustmentNode(
     "channelMixer",
     "Channel Mixer",
-    "An image with its red, green and blue mixed from one another.",
+    "An image or video with its red, green and blue mixed from one another.",
     ["color", "swap", "monochrome", "black and white"],
   ),
   colorGrading: adjustmentNode(
     "colorGrading",
     "Color grading",
-    "An image with color and brightness adjusted by tonal range.",
+    "An image or video with color and brightness adjusted by tonal range.",
     ["wheels", "shadows", "midtones", "highlights", "white balance"],
   ),
   lut,
-  vignette: adjustmentNode("vignette", "Vignette", "An image with its edges tinted in a chosen color.", [
+  vignette: adjustmentNode("vignette", "Vignette", "An image or video with its edges tinted in a chosen color.", [
     "corners",
     "frame",
   ]),
-  film: adjustmentNode("film", "Film", "An image with film's softness, grain, halation and bloom.", [
+  film: adjustmentNode("film", "Film", "An image or video with film's softness, grain, halation and bloom.", [
     "grain",
     "halation",
     "bloom",

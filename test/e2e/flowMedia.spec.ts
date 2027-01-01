@@ -503,6 +503,37 @@ test("an adjustment previews the chain at a larger size without file actions", a
   await page.locator(".editor-tab.active .editor-tab-close").click();
 });
 
+test("wiring Load Video to Curves and on to Invert keeps both previews after reopening", async ({ page, request }) => {
+  const size = { width: 96, height: 54 };
+  const red = await sharp({ create: { ...size, channels: 3, background: "#c82828" } })
+    .webp({ quality: 95 })
+    .toBuffer();
+  const name = `curves-${Date.now()}.webm`;
+  await openOver(page, request, name, playableWebm(Array(10).fill(red), size), {
+    nodes: [
+      { id: "load", type: "loadVideo", position: { x: 0, y: 0 }, config: { videoPath: name } },
+      { id: "curves", type: "curves", position: { x: 320, y: 0 }, config: { adjust: "curves(rgb(0 255, 255 0))" } },
+      { id: "invert", type: "invert", position: { x: 640, y: 0 }, config: {} },
+    ],
+    edges: [],
+    viewport: { x: 50, y: 70, zoom: 0.8 },
+  });
+
+  const curves = cardOf(page, "curves");
+  const invert = cardOf(page, "invert");
+  const video = cardOf(page, "load").locator('.handle.source[data-handleid="video"]');
+  await video.dragTo(curves.locator(".handle.target"), { steps: 8 });
+  await expect.poll(() => middle(curves.locator(".flow-card-picture"))).toEqual([6, 22, 22]);
+  await curves.locator(".handle.source").dragTo(invert.locator(".handle.target"), { steps: 8 });
+  await expect.poll(() => middle(invert.locator(".flow-card-picture"))).toEqual([20, 4, 4]);
+
+  await page.locator(".editor-tab.active .editor-tab-close").click();
+  await (await treeRow(page, `${name}.flow.html`)).click();
+  await expect.poll(() => middle(curves.locator(".flow-card-picture"))).toEqual([6, 22, 22]);
+  await expect.poll(() => middle(invert.locator(".flow-card-picture"))).toEqual([20, 4, 4]);
+  await page.locator(".editor-tab.active .editor-tab-close").click();
+});
+
 // Every card of a chain is one clip: played, paused and sought anywhere, all
 // of them show its frame, each through the steps before it.
 test("a clip's cards show one frame, each through its own steps", async ({ page, request }) => {

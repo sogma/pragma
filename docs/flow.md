@@ -34,7 +34,7 @@ To render the poster series, [Load Table](#loadtablerows) supplies rows to [For 
 
 [Template Variables](#templatevariables) combines text with values from a Table, a note or another node. [Prompt](#prompt) carries the resulting text and media to a generator. A Flow can use [Generate Text](#generatetext) to draft a caption, pass it through another Prompt to [Generate Image](#generateimage), then use the picture as a reference for [Generate Video](#generatevideo).
 
-A generation step can select a model or use the host's default. The [provider settings](protocol.md#blind-to-the-provider) and credentials stay with the host. A local Flow can send its inputs to a remote model when the user authorizes that call. The [Adjustments](#adjustments) nodes apply operations such as Levels, Curves and Film directly to an image without a model.
+A generation step can select a model or use the host's default. The [provider settings](protocol.md#blind-to-the-provider) and credentials stay with the host. A local Flow can send its inputs to a remote model when the user authorizes that call. [Adjustments](#adjustments) such as Levels, Curves and Film work on images and video without a model.
 
 ## Running a Flow
 
@@ -217,7 +217,7 @@ Each built-in [node type](#node-types) has an entry under its type ID. The `appl
 | [AI](#ai) | Generate text, options, objects, images and video |
 | [Image](#image) | Read pictures, replace Canvas layers and save images |
 | [Video](#video) | Load a video clip |
-| [Adjustments](#adjustments) | Apply color and tonal adjustments to images |
+| [Adjustments](#adjustments) | Adjust color and tone in images and video |
 | [Editor](#editor) | Start a toolkit action, use the active document and propose a change or show a result |
 
 Each entry opens with the label and description a host shows, then lists the [ports](#ports-and-types), config keys and [capabilities](protocol.md#capabilities-and-grants) the node adds to the Flow. The IDs of ports and config keys are wire identifiers. [Reference implementation](protocol.md#reference-implementation) maps the types to Pragma's source.
@@ -735,130 +735,112 @@ It reads a clip, an MP4, M4V, MOV or WebM file, in the space or a library, store
 
 ## Adjustments
 
-Each node here gives the image it takes with one change: the [Canvas adjustment](canvas.md#color-adjustments) of its name, made as an image layer's own is, at the image's full size, so the same settings look alike in both. `adjust` holds them as `data-adjust` writes one adjustment, and blank they are a new node's. Settings a host can't read, another adjustment's or ones switched off fail the node.
+`mediaKind` sets both `media` pins to `image` (default) or `video`. A wire at either pin can change the type of both if neither has another wire. A wire being replaced does not count.
 
-Adjustments in a row are rounded once, as a canvas's are, when their picture is saved or leaves the run. One that leaves is a JPEG if its original is, a WebP if that is a WebP or an AVIF, and otherwise a PNG. An image nothing changed goes on as it is, and an input that brings nothing gives nothing. In a generated result's name an adjusted image counts by its original and its adjustments, never by its pixels, so a result already paid for is found again.
+Each node applies one [Canvas adjustment](canvas.md#color-adjustments). `adjust` uses the `data-adjust` format and defaults to the value in parentheses when blank. An unreadable, disabled or different adjustment fails the node. A neutral adjustment passes its input through. An empty wire gives no output.
+
+An adjusted clip plays on the cards and can feed more adjustments. It cannot be saved, sent to a model or returned from a run.
+
+Images render at full size as in Canvas, with one rounding per chain on save or return. Adjusted images leave a run as JPEG for JPEG originals, WebP for WebP or AVIF, otherwise PNG. A generated result's name uses the original and its adjustments, never the rendered pixels, so paid results can be reused.
 
 ### `brightnessContrast`
 
-**Brightness/Contrast**: an image with its brightness and contrast changed.
+**Brightness/Contrast**: an image or video with its brightness and contrast changed.
 
-- **Inputs:** `media: image`
-- **Outputs:** `media: image`
-- **Config:** `adjust` (`brightness(100%) contrast(100%)` in a new node)
-
-Works as [Adjustments](#adjustments) says.
+- **Inputs:** `media: image` (or [`video`](#adjustments))
+- **Outputs:** `media: image` (or `video`)
+- **Config:** `mediaKind`, `adjust` (`brightness(100%) contrast(100%)`)
 
 ### `hueSaturation`
 
-**Hue/Saturation**: an image with its hue, saturation and lightness changed.
+**Hue/Saturation**: an image or video with its hue, saturation and lightness changed.
 
-- **Inputs:** `media: image`
-- **Outputs:** `media: image`
-- **Config:** `adjust` (`hue-saturation(0 0 0)` in a new node)
-
-Works as [Adjustments](#adjustments) says.
+- **Inputs:** `media: image` (or [`video`](#adjustments))
+- **Outputs:** `media: image` (or `video`)
+- **Config:** `mediaKind`, `adjust` (`hue-saturation(0 0 0)`)
 
 ### `grayscale`
 
-**Grayscale**: an image in shades of gray.
+**Grayscale**: an image or video in shades of gray.
 
-- **Inputs:** `media: image`
-- **Outputs:** `media: image`
-- **Config:** `adjust` (`grayscale(100%)` in a new node)
-
-Works as [Adjustments](#adjustments) says.
+- **Inputs:** `media: image` (or [`video`](#adjustments))
+- **Outputs:** `media: image` (or `video`)
+- **Config:** `mediaKind`, `adjust` (`grayscale(100%)`)
 
 ### `sepia`
 
-**Sepia**: an image in sepia tones.
+**Sepia**: an image or video in sepia tones.
 
-- **Inputs:** `media: image`
-- **Outputs:** `media: image`
-- **Config:** `adjust` (`sepia(100%)` in a new node)
-
-Works as [Adjustments](#adjustments) says.
+- **Inputs:** `media: image` (or [`video`](#adjustments))
+- **Outputs:** `media: image` (or `video`)
+- **Config:** `mediaKind`, `adjust` (`sepia(100%)`)
 
 ### `invert`
 
-**Invert**: an image with its colors inverted.
+**Invert**: an image or video with its colors inverted.
 
-- **Inputs:** `media: image`
-- **Outputs:** `media: image`
-- **Config:** `adjust` (`invert(100%)` in a new node)
-
-Works as [Adjustments](#adjustments) says.
+- **Inputs:** `media: image` (or [`video`](#adjustments))
+- **Outputs:** `media: image` (or `video`)
+- **Config:** `mediaKind`, `adjust` (`invert(100%)`)
 
 ### `levels`
 
-**Levels**: an image with its black, gray and white points moved.
+**Levels**: an image or video with its black, gray and white points moved.
 
-- **Inputs:** `media: image`
-- **Outputs:** `media: image`
-- **Config:** `adjust` (`levels(rgb(0 1 255 0 255))` in a new node)
-
-Works as [Adjustments](#adjustments) says.
+- **Inputs:** `media: image` (or [`video`](#adjustments))
+- **Outputs:** `media: image` (or `video`)
+- **Config:** `mediaKind`, `adjust` (`levels(rgb(0 1 255 0 255))`)
 
 ### `curves`
 
-**Curves**: an image with its tones moved along curves.
+**Curves**: an image or video with its tones moved along curves.
 
-- **Inputs:** `media: image`
-- **Outputs:** `media: image`
-- **Config:** `adjust` (`curves(rgb(0 0, 255 255))` in a new node)
-
-Works as [Adjustments](#adjustments) says.
+- **Inputs:** `media: image` (or [`video`](#adjustments))
+- **Outputs:** `media: image` (or `video`)
+- **Config:** `mediaKind`, `adjust` (`curves(rgb(0 0, 255 255))`)
 
 ### `channelMixer`
 
-**Channel Mixer**: an image with its red, green and blue mixed from one another.
+**Channel Mixer**: an image or video with its red, green and blue mixed from one another.
 
-- **Inputs:** `media: image`
-- **Outputs:** `media: image`
-- **Config:** `adjust` (`channel-mixer(r(100 0 0 0))` in a new node)
-
-Works as [Adjustments](#adjustments) says.
+- **Inputs:** `media: image` (or [`video`](#adjustments))
+- **Outputs:** `media: image` (or `video`)
+- **Config:** `mediaKind`, `adjust` (`channel-mixer(r(100 0 0 0))`)
 
 ### `colorGrading`
 
-**Color grading**: an image with color and brightness adjusted by tonal range.
+**Color grading**: an image or video with color and brightness adjusted by tonal range.
 
-- **Inputs:** `media: image`
-- **Outputs:** `media: image`
-- **Config:** `adjust` (`color-grading(neutral)` in a new node)
-
-Works as [Adjustments](#adjustments) says.
+- **Inputs:** `media: image` (or [`video`](#adjustments))
+- **Outputs:** `media: image` (or `video`)
+- **Config:** `mediaKind`, `adjust` (`color-grading(neutral)`)
 
 ### `lut`
 
-**LUT**: an image through a LUT file, or one of Pragma's own looks.
+**LUT**: an image or video through a LUT file, or one of Pragma's own looks.
 
-- **Inputs:** `media: image`
-- **Outputs:** `media: image`
-- **Config:** `adjust` (`lut()` in a new node), `lutPath`
+- **Inputs:** `media: image` (or [`video`](#adjustments))
+- **Outputs:** `media: image` (or `video`)
+- **Config:** `mediaKind`, `adjust` (`lut()`), `lutPath`
 - **Capability:** readFile(`lutPath`)
 
-Works as [Adjustments](#adjustments) says. `lutPath` names a [LUT](protocol.md#luts) file in the space or a library and takes the place of `adjust`, which names a built-in look, as in `lut(panchromatic)`, or none. A file the host can't apply fails the node.
+`lutPath` names a [LUT](protocol.md#luts) file in the space or a library and takes the place of `adjust`, which names a built-in look, as in `lut(panchromatic)`, or none. A file the host can't apply fails the node.
 
 ### `vignette`
 
-**Vignette**: an image with its edges tinted in a chosen color.
+**Vignette**: an image or video with its edges tinted in a chosen color.
 
-- **Inputs:** `media: image`
-- **Outputs:** `media: image`
-- **Config:** `adjust` (`vignette(#000000 50 75 50)` in a new node)
-
-Works as [Adjustments](#adjustments) says.
+- **Inputs:** `media: image` (or [`video`](#adjustments))
+- **Outputs:** `media: image` (or `video`)
+- **Config:** `mediaKind`, `adjust` (`vignette(#000000 50 75 50)`)
 
 ### `film`
 
-**Film**: an image with film's softness, grain, halation and bloom.
+**Film**: an image or video with film's softness, grain, halation and bloom.
 
-- **Inputs:** `media: image`
-- **Outputs:** `media: image`
-- **Config:** `adjust` (`film(unbacked 35 softness(22) grain(42 1.1 38 22 47) halation(68 18 65 #ff4821) bloom(23 40 73))` in a new node)
-
-Works as [Adjustments](#adjustments) says.
+- **Inputs:** `media: image` (or [`video`](#adjustments))
+- **Outputs:** `media: image` (or `video`)
+- **Config:** `mediaKind`, `adjust` (`film(unbacked 35 softness(22) grain(42 1.1 38 22 47) halation(68 18 65 #ff4821) bloom(23 40 73))`)
 
 ## Editor
 

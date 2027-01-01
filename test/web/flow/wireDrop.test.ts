@@ -1,5 +1,6 @@
 import type { Connection, HandleType } from "@xyflow/system";
 import { describe, expect, it } from "vitest";
+import { ADJUSTMENT_NODES } from "../../../src/protocol/adjustmentNodes.ts";
 import { nodePorts } from "../../../src/protocol/flowNodes.ts";
 import type { FlowEdgeInstance, FlowGraph, FlowNodeInstance } from "../../../src/protocol/types.ts";
 import { createWireDrop, joinWire } from "../../../web/flow/wireDrop.ts";
@@ -93,12 +94,33 @@ describe("the first wire of a node that takes media", () => {
     expect(takes(to("photo", "path", "volume"))).toBe(false);
   });
 
-  // An adjustment shows a clip a Flow file wires to it, and no editor offers
-  // to wire one.
-  it("is refused where an editor never sets the kind", () => {
-    const { takes, join, kindOf } = graphOf(node("sepia", "sepia"));
-    expect(takes(to("clip", "video", "sepia"))).toBe(false);
-    expect(join(to("clip", "video", "sepia"))?.turned).toBeUndefined();
-    expect(kindOf("sepia")).toEqual(["image", "image"]);
+  it.each(Object.keys(ADJUSTMENT_NODES))("lets %s take a video or image, but no sound", (type) => {
+    const { takes, join, kindOf } = graphOf(node("adjust", type), node("photo", "loadImage"));
+    expect(takes(to("song", "audio", "adjust"))).toBe(false);
+    const video = to("clip", "video", "adjust");
+    expect(takes(video)).toBe(true);
+    expect(kindOf("adjust")).toEqual(["image", "image"]);
+    join(video);
+    expect(kindOf("adjust")).toEqual(["video", "video"]);
+    const image = to("photo", "image", "adjust");
+    expect(takes(image)).toBe(true);
+    join(image);
+    expect(kindOf("adjust")).toEqual(["image", "image"]);
+  });
+
+  it("keeps Curves and LUT video pins when an image wire would break the chain", () => {
+    const { takes, join, kindOf } = graphOf(
+      node("curves", "curves"),
+      node("lut", "lut"),
+      node("photo", "loadImage"),
+      node("save", "saveImage"),
+    );
+    join(to("clip", "video", "curves"));
+    const next = to("curves", "media", "lut");
+    expect(takes(next)).toBe(true);
+    join(next);
+    expect(kindOf("lut")).toEqual(["video", "video"]);
+    expect(takes(to("photo", "image", "curves"))).toBe(false);
+    expect(takes(to("lut", "media", "save", "image"))).toBe(false);
   });
 });

@@ -43,8 +43,7 @@ function turnedBy(
   if (!gives || !takes || flowPortTypesCompatible(gives, takes)) return undefined;
   const others = edges.filter((edge) => edge.target !== target || edge.targetPort !== targetHandle);
   const turns = ({ id, type }: FlowNodeInstance, kind: FlowPortType): boolean => {
-    const { mediaKinds, unlistedKeys } = FLOW_NODE_REGISTRY[type];
-    if (!mediaKinds?.some((each) => each === kind) || unlistedKeys?.includes(MEDIA_KIND_KEY)) return false;
+    if (!FLOW_NODE_REGISTRY[type]?.mediaKinds?.some((each) => each === kind)) return false;
     return !others.some(
       (edge) =>
         (edge.source === id && edge.sourcePort === MEDIA_PORT) ||
