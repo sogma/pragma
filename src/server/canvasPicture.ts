@@ -20,6 +20,7 @@ import type {
   CanvasReplacement,
   CanvasTextOutlinesResponse,
   CanvasTextSetting,
+  CanvasTileSources,
 } from "../protocol/api.ts";
 import {
   type CanvasAssets,
@@ -77,7 +78,7 @@ import {
   shownSize,
 } from "./imageProcessor.ts";
 import { formatWithinRoot, type ResolvedRootedPath, resolveHeldPath } from "./rootedFiles.ts";
-import { readSpaceFile } from "./spaceFiles.ts";
+import { readSpaceFile, withFileLock } from "./spaceFiles.ts";
 import { type InstalledFont, systemFonts } from "./systemFonts.ts";
 import { fileVersion } from "./thumbnailStore.ts";
 import { rootScopesOnDisk } from "./tree.ts";
@@ -255,6 +256,21 @@ export async function findCanvasInText(
   for (const { image } of masks) digest.update(image ? `\0${image.filePath}\0${image.version}` : "\0-");
   const version = digest.digest("hex").slice(0, 32);
   return { canvas, replaced: prepared.replaced, layers, texts, luts, masks, version };
+}
+
+/** A link may change without an edit to the canvas. Compare the files the
+ * saved layers draw, including links made or lost since the editor's read. */
+export function matchesTileSources(found: FoundCanvas, sources: CanvasTileSources): boolean {
+  function matches(src: string, file?: { path: string; version: string }) {
+    const shown = sources[src];
+    return shown?.path === file?.path && shown?.version === file?.version;
+  }
+  return (
+    found.layers.every(({ layer, image }) => matches(pictureSrc(layer), image)) &&
+    found.masks.every(({ mask, image }) => matches(mask.src, image)) &&
+    found.texts.every(({ layer, font }) => !layer.font || matches(layer.font, font)) &&
+    found.luts.every(({ lut, file }) => matches(lut, file))
+  );
 }
 
 /** Planning from the saved canvas needs a pin's two possible reads.
@@ -625,6 +641,12 @@ export async function canvasPicture(
   return drawnOnce(`${file}\0${found.version}`, asked, (asked) => drawPicture(found, key, store, asked));
 }
 
+// The tile store drops other versions on write. Check the version inside
+// this lock so a slow draw or upload can't evict a newer picture.
+export function withCanvasTile<T>(file: string, update: () => Promise<T>): Promise<T> {
+  return withFileLock(`canvas-tile\0${file}`, update);
+}
+
 /** A smaller copy of the found canvas's flattened image as a WebP, kept as
  * the picture is, in a store of its own, and always asked for by something on
  * screen. `root` and `file` are as above. */
@@ -633,7 +655,11 @@ export async function canvasCopy(
   found: FoundCanvas,
   root: string,
   file: string,
-  { pictures, copies }: { pictures: CanvasPictureStore; copies: CanvasCopyStores },
+  {
+    pictures,
+    copies,
+    find,
+  }: { pictures: CanvasPictureStore; copies: CanvasCopyStores; find: () => Promise<FoundCanvas | undefined> },
 ): Promise<Uint8Array> {
   const key = { root, file, version: found.version };
   const held = await copies[copy].read(key);
@@ -644,6 +670,14 @@ export async function canvasCopy(
     const size = canvasCopySize(copy, { width, height });
     const longest = Math.max(size.width, size.height);
     const made = await imageProcessor().fit({ mediaType: "image/png", data }, longest, "image/webp");
+    if (copy === "tile") {
+      return withCanvasTile(file, async () => {
+        const uploaded = await copies.tile.read(key);
+        if (uploaded) return uploaded;
+        if ((await find())?.version === key.version) await copies.tile.write(key, made.data, { width, height });
+        return made.data;
+      });
+    }
     await copies[copy].write(key, made.data, { width, height });
     return made.data;
   });

@@ -1,5 +1,6 @@
 import { existsSync, mkdirSync, readFileSync, renameSync, symlinkSync, writeFileSync } from "node:fs";
 import path from "node:path";
+import sharp from "sharp";
 import { assert, beforeEach, describe, expect, it } from "vitest";
 import { findSpaceId, loadGlobalConfig, saveGlobalConfig } from "../../src/config/loadConfig.ts";
 import {
@@ -18,7 +19,9 @@ import {
   type SpaceTagsResponse,
   type SpaceTreeNode,
   type TextFileResponse,
+  type ThumbnailUsageResponse,
 } from "../../src/protocol/api.ts";
+import { newCanvasHtml } from "../../src/protocol/canvasFile.ts";
 import { serializeClassFile } from "../../src/protocol/classHtml.ts";
 import { serializeFlowFile } from "../../src/protocol/flowHtml.ts";
 import { serializeTableFile } from "../../src/protocol/tableHtml.ts";
@@ -190,6 +193,31 @@ describe("editor reads and saves with the default sandbox", () => {
     assert(pending);
     expect((await write(app, name, "text", pending)).status).toBe(409);
     expect(await version(app)).toBe(staged);
+  });
+
+  it("keeps a pending canvas capture out of the shared gallery cache", async () => {
+    const path = "Cover.canvas.html";
+    const canvas = (width: number) => newCanvasHtml({ width, height: 4, layers: [] }, path);
+    const { app, kept, revision, stage } = await fixture({ [path]: canvas(4) });
+    const original = await read(kept, path);
+    await stage({ kind: "replace", path, expected: revision(path), content: canvas(8) });
+    const pending = await read(app, path);
+    const bytes = await sharp({ create: { width: 8, height: 4, channels: 4, background: "#00000000" } })
+      .webp()
+      .toBuffer();
+    const body = new FormData();
+    body.set("tile", new Blob([bytes]));
+    body.set("sources", "{}");
+    const response = await app.request(`/api/canvas/tile?path=${path}&revision=${pending.revision}`, {
+      method: "PUT",
+      body,
+    });
+    expect(response.status).toBe(409);
+    const current = (revision: string) =>
+      `/api/canvas/picture?path=${path}&copy=tile&held=current&revision=${revision}`;
+    expect((await app.request(current(pending.revision))).status).toBe(204);
+    expect((await kept.request(current(original.revision))).status).toBe(204);
+    expect((await json<ThumbnailUsageResponse>(kept, "/api/thumbnails")).count).toBe(0);
   });
 
   it("follows working revisions and credits a manual save without writing the kept copy or History", async () => {

@@ -35,6 +35,7 @@ import type {
   CanvasMergeLayersRequestBody,
   CanvasTextOutlinesRequestBody,
   CanvasTextOutlinesResponse,
+  CanvasTileSources,
   ChatFileResponse,
   ChatImageRequestBody,
   ChatImageResponse,
@@ -1708,6 +1709,20 @@ export function heldCanvasTileUrl(path: string, version: string): string {
 // Opening the editor must never trigger a full render to make a thumbnail.
 export function cachedCanvasTileUrl(path: string, revision: string): string {
   return `${canvasPictureUrl(path)}&copy=tile&held=current&revision=${encodeURIComponent(revision)}`;
+}
+
+export async function putCanvasTile(
+  path: string,
+  revision: string,
+  sources: CanvasTileSources,
+  tile: Blob,
+): Promise<void> {
+  const body = new FormData();
+  body.set("sources", JSON.stringify(sources));
+  body.set("tile", tile, "tile.webp");
+  const query = new URLSearchParams({ path, revision });
+  const response = await spaceFetch(`/api/canvas/tile?${query}`, { method: "PUT", body });
+  if (!response.ok) throw await readError(response, { fallback: "Couldn't cache the canvas thumbnail" });
 }
 
 // The space's canvases edited last, newest first.

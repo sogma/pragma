@@ -408,7 +408,7 @@ describe("a canvas's picture", () => {
     const exported = canvasExport({ type: "png" }, found, root, file, pictures);
     await vi.waitFor(() => expect(asks).toHaveLength(1));
     expect(asks[0].onScreen).toBeFalsy();
-    const tile = canvasCopy("tile", found, root, file, { pictures, copies });
+    const tile = canvasCopy("tile", found, root, file, { pictures, copies, find: async () => found });
     await vi.waitFor(() => expect(asks[0].onScreen).toBe(true));
     finish();
     await Promise.all([exported, tile]);

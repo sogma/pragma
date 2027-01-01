@@ -770,6 +770,21 @@ describe("a canvas's smaller copies", () => {
     );
   const copyOf = (query: string, init?: RequestInit) =>
     app.request(`/api/canvas/picture?path=${encodeURIComponent(file)}&${query}`, init);
+  const open = async () => (await (await app.request(`/api/file?path=${file}`)).json()) as CanvasFileResponse;
+  const tile = (width: number, height: number, background = "#ff0000") =>
+    sharp({ create: { width, height, channels: 4, background } })
+      .webp()
+      .toBuffer();
+  function upload(
+    opened: CanvasFileResponse,
+    bytes: Uint8Array,
+    sources = { ...opened.images, ...opened.fonts, ...opened.luts },
+  ) {
+    const body = new FormData();
+    body.set("sources", JSON.stringify(sources));
+    body.set("tile", new Blob([Uint8Array.from(bytes)], { type: "image/webp" }), "tile.webp");
+    return app.request(`/api/canvas/tile?path=${file}&revision=${opened.revision}`, { method: "PUT", body });
+  }
   const usage = async () => (await (await app.request("/api/thumbnails")).json()) as ThumbnailUsageResponse;
   // A WebP's colors are near the picture's, not equal to them.
   const nearly = async (response: Response, color: number[]) => {
@@ -873,6 +888,101 @@ describe("a canvas's smaller copies", () => {
     for (const query of ["held=current", "copy=tile&held=current", "copy=preview&held=current&revision=abc"]) {
       expect((await copyOf(query)).status, query).toBe(400);
     }
+  });
+
+  it("shares the editor's tile with the gallery and a fresh open without rendering the full picture", async () => {
+    await put("art/beach.png", await solid("#ff0000"));
+    await poster(1200, 1500);
+    const opened = await open();
+    const image = await tile(410, 512);
+    expect((await upload(opened, image)).status).toBe(204);
+    const entry = await listed("projects", "poster.canvas.html");
+    expect(entry?.canvasTile).toEqual({ version: entry?.canvasPicture, width: 1200, height: 1500 });
+    expect((await upload(opened, await tile(410, 512, "#0000ff"))).status).toBe(204);
+    for (const query of ["copy=tile", `copy=tile&held=current&revision=${opened.revision}`]) {
+      const response = await copyOf(query);
+      expect(response.status).toBe(200);
+      expect(Buffer.from(await response.arrayBuffer())).toEqual(image);
+    }
+    expect((await usage()).count).toBe(1);
+  });
+
+  it("rejects stale captures after a linked file or the canvas changes without evicting a newer tile", async () => {
+    await put("art/beach.png", await solid("#ff0000"));
+    await poster(4, 4);
+    const old = await open();
+    await put("art/beach.png", await solid("#0000ff", 5, 5));
+    const edited = await open();
+    expect(old.revision).toBe(edited.revision);
+    const blue = await tile(4, 4, "#0000ff");
+    expect((await upload(edited, blue)).status).toBe(204);
+    expect((await upload(old, await tile(4, 4))).status).toBe(409);
+    expect((await upload(edited, blue, {})).status).toBe(409);
+    expect(Buffer.from(await (await copyOf("copy=tile")).arrayBuffer())).toEqual(blue);
+    await poster(8, 4);
+    expect((await upload(edited, blue)).status).toBe(409);
+    expect((await usage()).count).toBe(1);
+  });
+
+  it("checks a captured mask, linked font and LUT by both path and version", async () => {
+    const mask = { src: "mask.png", x: 0, y: 0, width: 4, height: 4 };
+    const layers: CanvasLayer[] = [
+      { kind: "adjustment", name: "Look", filter: "lut", lut: "look.cube", opacity: 1 },
+      { ...TEXT_DEFAULTS, kind: "text", name: "Title", text: "A", x: 0, y: 0, opacity: 1, font: "face.woff2", mask },
+    ];
+    await put(file, newCanvasHtml({ width: 4, height: 4, layers }, file));
+    await put("projects/mask.png", await solid("#ffffff"));
+    await put("projects/face.woff2", await readFile("web/public/fonts/courier-prime/CourierPrime-Regular.woff2"));
+    await put("projects/look.cube", "LUT_3D_SIZE 2\n0 0 0\n1 0 0\n0 1 0\n1 1 0\n0 0 1\n1 0 1\n0 1 1\n1 1 1\n");
+    const opened = await open();
+    const sources = { ...opened.images, ...opened.fonts, ...opened.luts };
+    const bytes = await tile(4, 4);
+    for (const src of ["mask.png", "face.woff2", "look.cube"]) {
+      for (const change of [{ version: "other" }, { path: "other" }]) {
+        const stale = { ...sources, [src]: { ...sources[src], ...change } };
+        expect((await upload(opened, bytes, stale)).status, src).toBe(409);
+      }
+    }
+    expect((await upload(opened, bytes)).status).toBe(204);
+  });
+
+  it("refuses undecodable, oversized or wrongly scaled editor tiles", async () => {
+    await poster(800, 800);
+    const opened = await open();
+    const truncated = (await tile(512, 512)).subarray(0, 32);
+    for (const bytes of [truncated, await solid("#ff0000", 512, 512), await tile(513, 513), await tile(128, 128)]) {
+      expect((await upload(opened, bytes)).status).toBe(422);
+    }
+    expect((await upload(opened, new Uint8Array(1024 * 1024 + 1))).status).toBe(413);
+    expect((await usage()).count).toBe(0);
+  });
+
+  it("keeps an editor tile when an older gallery draw finishes late", async () => {
+    await put("art/beach.png", await solid("#ff0000"));
+    await poster(4, 4);
+    const processor = createSharpImageProcessor();
+    const started = Promise.withResolvers<void>();
+    const release = Promise.withResolvers<void>();
+    installImageProcessor({
+      ...processor,
+      async fit(...args) {
+        started.resolve();
+        await release.promise;
+        return processor.fit(...args);
+      },
+    });
+    onTestFinished(() => installImageProcessor(processor));
+    const older = copyOf("copy=tile");
+    await started.promise;
+    try {
+      await poster(8, 4);
+      expect((await upload(await open(), await tile(8, 4))).status).toBe(204);
+    } finally {
+      release.resolve();
+    }
+    expect((await older).status).toBe(200);
+    const entry = await listed("projects", "poster.canvas.html");
+    expect(entry?.canvasTile).toEqual({ version: entry?.canvasPicture, width: 8, height: 4 });
   });
 
   it("refuse any other kind and any version that isn't one, and never draw for a held one", async () => {

@@ -28,7 +28,9 @@ function setup() {
   const ended = vi.fn();
   const cancel = vi.fn();
   const capture = vi.fn((_keep: (image: HTMLCanvasElement) => void) => cancel);
-  const loading = createCanvasLoading({ stage, tools, ended, capture });
+  const current = vi.fn((): CanvasFileResponse | undefined => file);
+  const putTile = vi.fn(async () => {});
+  const loading = createCanvasLoading({ stage, tools, ended, capture, current, putTile });
   const side = document.createElement("div");
   stage.append(side, loading.cover);
   const looks = () => ({
@@ -47,11 +49,99 @@ function setup() {
     expect(tile.image.nextElementSibling?.className).toBe("picture-soft");
     return preview;
   }
-  return { loading, ended, looks, stage, side, showTile, capture, cancel };
+  return { loading, ended, looks, stage, side, showTile, capture, cancel, current, putTile };
 }
 
 const FREE = { held: false, muted: false, busy: false, spinner: false };
 const never = new Promise<void>(() => undefined);
+
+describe("a canvas's shared gallery tile", () => {
+  const webp = new Blob(["picture"], { type: "image/webp" });
+  function snapshot() {
+    const image = document.createElement("canvas");
+    image.toBlob = vi.fn((done: BlobCallback) => done(webp));
+    return image;
+  }
+
+  it("shares the opening sample after five seconds and skips a second upload on return", async () => {
+    const { loading, side, capture, putTile } = setup();
+    const ready = Promise.resolve();
+    loading.begin(() => [ready], loading.tile(side, file, "/tile"));
+    await vi.advanceTimersByTimeAsync(0);
+    const image = snapshot();
+    capture.mock.calls[0][0](image);
+    await vi.advanceTimersByTimeAsync(4999);
+    expect(image.toBlob).not.toHaveBeenCalled();
+    await vi.advanceTimersByTimeAsync(1);
+    expect(putTile).toHaveBeenCalledExactlyOnceWith(file.path, file.revision, {}, webp);
+    loading.end();
+    loading.begin(() => [ready], loading.tile(side, file, "/tile"));
+    await vi.advanceTimersByTimeAsync(5000);
+    expect(putTile).toHaveBeenCalledTimes(1);
+    expect(capture).toHaveBeenCalledTimes(1);
+  });
+
+  it("waits from the last save and names the files behind the picture", async () => {
+    const { loading, capture, putTile, current } = setup();
+    loading.begin(() => []);
+    await vi.advanceTimersByTimeAsync(4500);
+    const linked = { path: "images/blue.png", version: "v1" };
+    const font = { path: "fonts/face.otf", version: "v2" };
+    const look = { path: "looks/fade.cube", version: "v3" };
+    current.mockReturnValue({
+      ...file,
+      revision: "two",
+      images: { blue: { ...linked, owned: true } },
+      fonts: { face: font },
+      luts: { fade: look },
+    });
+    loading.saved(() => []);
+    await vi.advanceTimersByTimeAsync(4999);
+    expect(capture).not.toHaveBeenCalled();
+    await vi.advanceTimersByTimeAsync(1);
+    capture.mock.calls[0][0](snapshot());
+    await vi.advanceTimersByTimeAsync(0);
+    expect(putTile).toHaveBeenCalledExactlyOnceWith(file.path, "two", { blue: linked, face: font, fade: look }, webp);
+    await vi.advanceTimersByTimeAsync(20000);
+    expect(capture).toHaveBeenCalledTimes(1);
+  });
+
+  it("also captures a canvas with nothing to load, unless the gallery already has its tile", async () => {
+    const { loading, side, capture, putTile } = setup();
+    const hit = loading.tile(side, file, "/tile");
+    loading.begin(() => [], hit);
+    Object.defineProperty(hit.image, "naturalWidth", { value: 512 });
+    await vi.advanceTimersByTimeAsync(5000);
+    expect(capture).not.toHaveBeenCalled();
+    loading.clearPreviews();
+    loading.begin(() => [], loading.tile(side, file, "/tile"));
+    await vi.advanceTimersByTimeAsync(5000);
+    capture.mock.calls[0][0](snapshot());
+    await vi.advanceTimersByTimeAsync(0);
+    expect(putTile).toHaveBeenCalledOnce();
+  });
+
+  it("drops an idle capture on close, a failed decode or an edit during encoding", async () => {
+    const { loading, capture, putTile, current } = setup();
+    loading.saved(() => []);
+    loading.end();
+    await vi.advanceTimersByTimeAsync(5000);
+    expect(capture).not.toHaveBeenCalled();
+    const pending = Promise.withResolvers<void>();
+    loading.saved(() => [pending.promise]);
+    await vi.advanceTimersByTimeAsync(5000);
+    expect(capture).not.toHaveBeenCalled();
+    pending.reject(new Error("broken"));
+    await vi.advanceTimersByTimeAsync(0);
+    expect(capture).not.toHaveBeenCalled();
+    loading.saved(() => []);
+    await vi.advanceTimersByTimeAsync(5000);
+    capture.mock.calls[0][0](snapshot());
+    current.mockReturnValue(undefined);
+    await vi.advanceTimersByTimeAsync(0);
+    expect(putTile).not.toHaveBeenCalled();
+  });
+});
 
 describe("a canvas held while it loads", () => {
   it("skips a tile when the layers are ready before the first paint", async () => {

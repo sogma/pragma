@@ -1348,6 +1348,10 @@ export interface CanvasImagesResponse {
   models: Record<string, CanvasLayerModel>;
 }
 
+/** PUT /api/canvas/tile carries the WebP and the files the stage drew,
+ * keyed by the paths as written. A linked file can change without a save. */
+export type CanvasTileSources = Record<string, { path: string; version: string }>;
+
 // GET /api/canvas/digests — the SHA-256, as hex, of each image and LUT file
 // `src` names, read from the canvas at `path` and by the version it was taken
 // of; one that isn't there is absent. Apart from where the files land, as

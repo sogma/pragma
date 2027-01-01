@@ -150,6 +150,7 @@ import {
   postCanvasMerge,
   postCopyLut,
   postUploadFile,
+  putCanvasTile,
   rawFileUrl,
   stillFileUrl,
   type Tab,
@@ -860,6 +861,7 @@ export interface CanvasPaneDeps {
   /** A preview names the revision it must match, an export its settings, and
    * a layer's export both, with its place in that revision. */
   fetchPicture(path: string, revision?: string, settings?: CanvasExportSettings, layer?: LayerPath): Promise<Blob>;
+  putTile: typeof putCanvasTile;
   /** A LUT file's table, which the stage draws a LUT layer's look by. */
   readLut(path: string): Promise<LutRead>;
   copyLut: typeof postCopyLut;
@@ -1188,6 +1190,7 @@ export function canvasPane(
         fetchFonts: fetchCanvasFonts,
         fetchTextOutlines: fetchCanvasTextOutlines,
         fetchPicture,
+        putTile: putCanvasTile,
         readLut,
         copyLut: postCopyLut,
         upload: postUploadFile,
@@ -1660,13 +1663,26 @@ export function createCanvasPane(
   // It holds what edits on the stage alone. `canEdit` stays true: the Layers
   // list and the settings take edits throughout, and a change of the
   // assistant's still lands.
+  let tileHeld = false;
   const loading = createCanvasLoading({
     stage,
     tools: toolColumn.element,
+    putTile: deps.putTile,
+    current() {
+      if (!path || !parsed?.source || parsed.readOnly || !reading.reader.readsPixels) return;
+      if (loading.active()) return;
+      tileHeld = !settledStage();
+      if (tileHeld) return;
+      if (drawnLuts(layers).some(({ lut }) => isLutFile(lut) && !showsLutFiles())) return;
+      const revision = deps.settledRevision(path);
+      return revision ? { path, revision, images, fonts, luts } : undefined;
+    },
     capture(keep) {
       const opened = layers;
       return reading.capture((image) => {
-        if (staged === opened && layers === opened && !editing && !dragging && !standIn && !split) keep(image);
+        if (layers !== opened) return;
+        tileHeld = !settledStage() || textInk.pending();
+        if (!tileHeld) keep(image);
       });
     },
     ended() {
@@ -1674,6 +1690,31 @@ export function createCanvasPane(
       settleLanded();
     },
   });
+
+  function settledStage(): boolean {
+    return (
+      staged === layers &&
+      !editing &&
+      !dragging &&
+      !standIn &&
+      !split &&
+      !dropDrawn &&
+      !liveMask &&
+      !stroking &&
+      !objects.busy() &&
+      !savingPictures &&
+      lightTried === undefined
+    );
+  }
+
+  // Compare, typing and temporary changes can outlast the idle delay.
+  // Wait for the saved picture to return without polling the stage.
+  function resumeTile(): void {
+    if (!tileHeld || !settledStage()) return;
+    tileHeld = false;
+    loading.saved(arrivals);
+  }
+
   stage.dataset.tool = tools.tool;
   stage.tabIndex = -1;
   // G hides the guides or shows them again while the stage holds the
@@ -2402,6 +2443,7 @@ export function createCanvasPane(
   function dropLiveMask(): void {
     liveMask?.live.remove();
     liveMask = undefined;
+    resumeTile();
   }
 
   // The stage's new element for its layer, which goes on showing the stroke.
@@ -2663,6 +2705,7 @@ export function createCanvasPane(
   }
 
   function updateProof(change: "view" | "artwork" = "artwork"): void {
+    resumeTile();
     needsProof = useProof();
     const changing = dragging || editing || staged !== layers || objects.busy() || lightTried !== undefined;
     if (!needsProof || !path || changing || standIn || textInk.pending()) {
@@ -4803,6 +4846,7 @@ export function createCanvasPane(
     if (owed) drawStage();
     else if (proofHeld) updateProof();
     proofHeld = false;
+    resumeTile();
     refine();
     return opened === path;
   }
@@ -5296,10 +5340,24 @@ export function createCanvasPane(
         else updateProof();
         // Undo or redo can restore bytes at a cached address on save.
         if (restoring) void refreshImages();
+        else if (reading.reader.readsPixels) void notePaintedFiles(at, content);
+        loading.saved(arrivals);
       },
       source,
     );
     proposals.edited();
+  }
+
+  // A stroke or 3D snapshot draws from memory. Take its file version
+  // at save so a later replacement invalidates the sampled pixels.
+  async function notePaintedFiles(at: string, content: string): Promise<void> {
+    const fresh = picturePaths().filter((src) => !images[src] && (paintedAt(src) || drawnAt(src)));
+    if (!fresh.length) return;
+    const found = await deps.fetchImages(at, fresh).catch(() => undefined);
+    if (found && path === at && parsed?.html === content) {
+      const missing = fresh.filter((src) => !images[src]);
+      if (takeFiles(missing, found)) loading.saved(arrivals);
+    }
   }
 
   // Writes the layers, size and resolution into the file's text, reads that
@@ -6111,6 +6169,7 @@ export function createCanvasPane(
     if (original === parsed) landed(change.apply);
     if (shown) proposals.shownChanged();
     await refreshImages();
+    if (load === loads) loading.saved(arrivals);
     return change.layers;
   }
 
@@ -10959,6 +11018,7 @@ export function createCanvasPane(
     loading.dropTile();
     draw();
     proposals.factsChanged();
+    loading.saved(arrivals);
   }
 
   // A LUT file that can't be read draws nothing in the picture either, so
@@ -11082,6 +11142,7 @@ export function createCanvasPane(
   }
 
   function show(file: CanvasFileResponse, loaded: CanvasFormat): void {
+    tileHeld = false;
     clearPictures();
     loading.dropTile();
     swap(undefined);
@@ -11148,7 +11209,7 @@ export function createCanvasPane(
     if (opened) {
       loading.begin(arrivals, tile);
       if (standIn || split) loading.dropTile();
-    }
+    } else loading.saved(arrivals);
   }
 
   // What the stage waits for to draw all of the canvas. A layer or a file that
@@ -11350,6 +11411,7 @@ export function createCanvasPane(
     },
     clearInput() {
       loads++;
+      tileHeld = false;
       clearPictures();
       unfitted = undefined;
       loading.end();

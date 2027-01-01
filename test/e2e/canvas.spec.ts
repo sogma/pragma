@@ -981,6 +981,90 @@ test("returns to an uncached canvas tab on its last complete picture", async ({ 
   await expect(stage.locator(".canvas-loading-preview")).toHaveCount(0);
 });
 
+test("shares the idle canvas picture with the gallery and reopens on the last saved edit", async ({
+  page,
+  request,
+}) => {
+  const { root, canvasPath } = await made(request);
+  const tile = `${pictureUrl(canvasPath)}&copy=tile`;
+  const idlePicture = async (action: () => Promise<unknown>) => {
+    const uploaded = page.waitForResponse((response) => {
+      const { pathname, searchParams } = new URL(response.url());
+      return pathname === "/api/canvas/tile" && searchParams.get("path") === canvasPath;
+    });
+    await action();
+    await page.clock.fastForward(5_000);
+    const response = await uploaded;
+    expect(response.status()).toBe(204);
+    const revision = new URL(response.url()).searchParams.get("revision");
+    // Only ask for an existing tile. A gallery request would make one on a miss.
+    const current = await request.get(`${tile}&held=current&revision=${revision}`);
+    expect(current.status()).toBe(200);
+    return current.body();
+  };
+  await page.clock.install();
+  await page.goto("/");
+  await noteTabs(page);
+  const first = await idlePicture(() => inEditor(page, canvasPath));
+  expectNear(await sample(first), DRAWN, "the first open");
+
+  const stage = page.locator(".editor-canvas .canvas-stage");
+  const edited = await idlePicture(async () => {
+    await stage.focus();
+    await page.keyboard.press("Delete");
+    await expect.poll(fileText(root, canvasPath)).not.toContain('data-name="Dot"');
+  });
+  expectNear(await sample(edited), [RED, RED, RED, BLUE], "the saved edit");
+
+  // A fresh page can't borrow a snapshot from the pane's memory.
+  const still = Promise.withResolvers<void>();
+  await page.route("**/api/file/still?**side.jpg**", async (route) => {
+    await still.promise;
+    await route.continue();
+  });
+  try {
+    await page.reload({ waitUntil: "domcontentloaded" });
+    await expect(stage.locator("img.canvas-loading-tile")).toBeVisible();
+  } finally {
+    still.resolve();
+  }
+  await expect(stage).not.toHaveClass(/is-loading/);
+  expect(await (await request.get(tile)).body()).toEqual(edited);
+});
+
+test("waits for Compare to close before sharing a newly painted layer", async ({ page, request }) => {
+  const { root, canvasPath } = await made(request);
+  await page.clock.install();
+  await page.addInitScript(() =>
+    localStorage.setItem(
+      "pragma:canvas-brush",
+      JSON.stringify({ size: 12, hardness: 100, opacity: 100, color: "#ffff00" }),
+    ),
+  );
+  await page.goto("/");
+  await noteTabs(page);
+  await inEditor(page, canvasPath);
+  await canvasPanels(page);
+  await page.locator(".editor-canvas .canvas-stage").focus();
+  await page.keyboard.press("b");
+  await page.locator(".editor-canvas .canvas-box").click();
+  await expect.poll(fileText(root, canvasPath)).toContain('data-name="Paint"');
+  await page.keyboard.press("v");
+  const compare = page.getByRole("button", { name: "Compare", exact: true });
+  await compare.click();
+  await expect(page.locator(".canvas-viewport-split")).toBeVisible();
+  const file = await request.get(`/api/file?path=${encodeURIComponent(canvasPath)}`);
+  const { revision } = await file.json();
+  const current = `${pictureUrl(canvasPath)}&copy=tile&held=current&revision=${revision}`;
+  await page.clock.fastForward(5000);
+  expect((await request.get(current)).status()).toBe(204);
+  await compare.click();
+  await page.clock.fastForward(5000);
+  await expect.poll(async () => (await request.get(current)).status()).toBe(200);
+  const tile = await (await request.get(current)).body();
+  expectNear(await sample(tile, [[0.5, 0.5]]), [[255, 255, 0]], "the painted tile");
+});
+
 test("requests a hidden group's text outlines only when the group is shown", async ({ page, request }) => {
   const root = await spaceRoot(request);
   const folder = `canvas-${Date.now()}`;

@@ -171,6 +171,7 @@ function setup(content = NOW) {
     fetchFonts: vi.fn(async () => ({ families: [] })),
     fetchTextOutlines: vi.fn<CanvasPaneDeps["fetchTextOutlines"]>(async () => null),
     fetchPicture: vi.fn(async () => new Blob()),
+    putTile: vi.fn<CanvasPaneDeps["putTile"]>(),
     readLut: vi.fn(async () => ({ problem: "none" })),
     copyLut: vi.fn<CanvasPaneDeps["copyLut"]>(),
     upload: vi.fn(async () => undefined),

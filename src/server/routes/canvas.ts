@@ -18,14 +18,15 @@ import type {
   CanvasMergeLayersRequestBody,
   CanvasTextOutlinesRequestBody,
   CanvasTextOutlinesResponse,
+  CanvasTileSources,
   RecentCanvasesResponse,
 } from "../../protocol/api.ts";
-import { isCanvasCopy } from "../../protocol/canvasCopies.ts";
+import { canvasCopySize, isCanvasCopy } from "../../protocol/canvasCopies.ts";
 import { canvasExportProblem, canvasExportQuery, readCanvasExport } from "../../protocol/canvasExports.ts";
 import { EFFECT_LIMITS, mergeRange, STROKE_POSITIONS, TEXT_ALIGNS, TEXT_LIMITS } from "../../protocol/canvasFile.ts";
 import { setupNeedOf } from "../../protocol/setupNeed.ts";
 import { WEIGHT_LIMITS } from "../../protocol/textWeight.ts";
-import { EXR_MEDIA_TYPE, isCanvasFile } from "../../protocol/types.ts";
+import { EXR_MEDIA_TYPE, isCanvasFile, THUMBNAIL_MAX_EDGE } from "../../protocol/types.ts";
 import {
   MAX_IMPORT_BYTES,
   MAX_PAINTED_BYTES,
@@ -43,11 +44,16 @@ import {
   canvasTextOutlines,
   findCanvas,
   layerFiles,
+  matchesTileSources,
   pictureForMerge,
   pictureOfLayer,
   sourceDigests,
   UndrawableCanvas,
+  withCanvasTile,
 } from "../canvasPicture.ts";
+import { bytesReader } from "../headerReader.ts";
+import { imageMoves, rasterTypeOf, readImageDimensions } from "../imageHeader.ts";
+import { imageProcessor } from "../imageProcessor.ts";
 import { formatWithinRoot, resolveRootedPath } from "../rootedFiles.ts";
 import { revisionOf } from "../spaceFiles.ts";
 import { systemFonts } from "../systemFonts.ts";
@@ -60,6 +66,24 @@ const canvasPathField = z
   .refine((path) => !path.includes("\0"));
 const layerPath = z.array(z.number().int().nonnegative()).min(1).max(64);
 const savedRevision = z.string().min(1).max(256);
+const tileSources: z.ZodType<CanvasTileSources> = z.record(
+  canvasPathField,
+  z.object({ path: canvasPathField, version: savedRevision }),
+);
+
+// A noisy tile's alpha alone can take one byte per pixel. Bound both
+// dimensions before decoding, since this WebP goes to every gallery.
+const MAX_TILE_BYTES = THUMBNAIL_MAX_EDGE * THUMBNAIL_MAX_EDGE * 4;
+
+async function tileSize(data: Buffer) {
+  const mediaType = rasterTypeOf(data);
+  if (mediaType !== "image/webp") return;
+  const read = bytesReader(data);
+  if (await imageMoves(read)) return;
+  const { width, height } = await readImageDimensions(read);
+  if (width < 1 || height < 1 || width > THUMBNAIL_MAX_EDGE || height > THUMBNAIL_MAX_EDGE) return;
+  return imageProcessor().inspectImage?.({ data, mediaType });
+}
 
 // A live layer bypasses the saved canvas parser. Its colors go directly
 // into SVG attributes, and a preview must bound the work per request.
@@ -288,6 +312,46 @@ export function mountCanvasRoutes(app: Hono, { spaceRoot, canvasPictures, canvas
     return c.json<CanvasLayersResponse>({ layers: canvasLayerReads(spaceRoot, found, canvasPath) });
   });
 
+  // Resolve against kept files. An older tile can show in any gallery, so
+  // a capture of pending work must stay in its editor.
+  app.put(
+    "/api/canvas/tile",
+    bodyLimit({ maxSize: 2 * MAX_TILE_BYTES, onError: (c) => c.text("Canvas tile too large", 413) }),
+    async (c) => {
+      const { path, revision } = c.req.query();
+      if (!path || !revision) return c.text("Expected a canvas and revision", 400);
+      const target = resolveRootedPath(spaceRoot, path, "read");
+      const { rootDir, filePath } = target;
+      if (!isCanvasFile(filePath)) return c.text("Not a canvas", 400);
+      const form = await c.req.formData().catch(() => undefined);
+      const tile = form?.get("tile");
+      const sources = form?.get("sources");
+      if (!(tile instanceof Blob) || typeof sources !== "string") return c.text("Expected a tile and its sources", 400);
+      if (tile.size > MAX_TILE_BYTES) return c.text("Canvas tile too large", 413);
+      let files: CanvasTileSources;
+      try {
+        files = tileSources.parse(JSON.parse(sources));
+      } catch {
+        return c.text("Invalid tile sources", 400);
+      }
+      const data = Buffer.from(await tile.arrayBuffer());
+      const size = await tileSize(data).catch(() => undefined);
+      if (!size) return c.text("Expected a WebP tile", 422);
+      return withCanvasTile(filePath, async () => {
+        const found = await findCanvas(spaceRoot, formatWithinRoot(target, filePath), filePath);
+        if (!found || found.canvas.readOnly) return c.text("Expected a readable canvas", 422);
+        if (revision !== revisionOf(found.canvas.html) || !matchesTileSources(found, files))
+          return c.text("The canvas or its sources changed", 409);
+        const { width, height } = found.canvas;
+        const expected = canvasCopySize("tile", { width, height });
+        if (size.width !== expected.width || size.height !== expected.height) return c.text("Wrong tile size", 422);
+        const key = { root: rootDir, file: filePath, version: found.version };
+        if (!(await canvasCopies.tile.facts(key))) await canvasCopies.tile.write(key, data, { width, height });
+        return c.body(null, 204);
+      });
+    },
+  );
+
   // The picture's ETag carries the version its folder listing names.
   // `copy` asks for a smaller one. With `held` it may only come from the
   // cache. A gallery can show an older version, but an opening canvas
@@ -351,7 +415,7 @@ export function mountCanvasRoutes(app: Hono, { spaceRoot, canvasPictures, canvas
     if (c.req.header("if-none-match") === etag) return c.body(null, 304, headers);
     try {
       if (copy) {
-        const stores = { pictures: canvasPictures, copies: canvasCopies };
+        const stores = { pictures: canvasPictures, copies: canvasCopies, find };
         const data = await canvasCopy(copy, found, resolved.rootDir, resolved.filePath, stores);
         return c.body(Buffer.from(data), 200, { ...headers, "content-type": "image/webp" });
       }
