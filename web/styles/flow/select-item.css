@@ -1,0 +1,54 @@
+/* The template and the comparison start below the last output, so they span
+   the card. The question sits beside the outputs and keeps clear of them. */
+.flow-node[data-node-type="selectItem"] .flow-node-body {
+  container: item-fields / inline-size;
+}
+
+.flow-node[data-node-type="selectItem"] .flow-node-inputs {
+  flex-basis: 0;
+}
+
+.flow-node[data-node-type="selectItem"] .flow-port-row.has-widget:has(> textarea) {
+  flex-direction: column;
+  align-items: stretch;
+  gap: 2px;
+}
+
+.flow-node[data-node-type="selectItem"] .flow-port-row.has-widget:has(> textarea) > .handle {
+  top: 10px;
+}
+
+.flow-node[data-node-type="selectItem"] .flow-port-row > textarea {
+  width: calc(100cqw - 28px);
+  margin-left: 14px;
+  padding: 3px 6px;
+  font-size: var(--small-font-size);
+  cursor: text;
+  resize: none;
+}
+
+/* Ends where the template does, past the row's own padding. */
+.flow-node[data-node-type="selectItem"] .flow-port-row[data-config-key="compareField"] {
+  width: calc(100cqw - 4px);
+}
+
+/* One column of labels, so the fields beside them line up. */
+.flow-node[data-node-type="selectItem"] .flow-port-row.has-widget:not(:has(> textarea)) > .flow-port-label {
+  flex: 0 0 86px;
+}
+
+@container item-fields (width < 264px) {
+  .flow-port-row.has-widget:has(> :is(input[type="text"], .flow-field-key)) {
+    flex-wrap: wrap;
+    gap: 2px;
+  }
+
+  .flow-port-row.has-widget > :is(input[type="text"], .flow-field-key) {
+    flex-basis: 100%;
+    margin-left: 14px;
+  }
+
+  .flow-port-row.has-widget:has(> :is(input[type="text"], .flow-field-key)) > .handle {
+    top: 10px;
+  }
+}

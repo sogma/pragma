@@ -133,10 +133,10 @@ const loadNote = {
 describe("a For Each zone", () => {
   it("keeps choices in row order and leaves skipped items out of every connected collection", async () => {
     const graph = zone("title", {
-      nodes: [node("choice", "selectItem", { allow_skip: "true" }), node("picked", "getField", { field1Key: "title" })],
+      nodes: [node("choice", "selectItem", { allowSkip: "true" }), node("picked", "getField", { field1Key: "title" })],
       edges: [
         wire("rows", "rows", "choice", "list"),
-        wire("field", "field_1", "choice", "prompt"),
+        wire("field", "field_1", "choice", "question"),
         wire("choice", "item", "picked", "object"),
         wire("picked", "field_1", "end", "value_1"),
         wire("field", "field_1", "end", "value_2"),
@@ -146,9 +146,9 @@ describe("a For Each zone", () => {
     const result = await runFlow(
       graph,
       context(reads(["A", "B", "C"]), {
-        selectItem: async ({ prompt }) => {
-          calls.push(prompt);
-          return prompt === "A" ? 2 : 0;
+        selectItem: async ({ question }) => {
+          calls.push(question);
+          return question === "A" ? 2 : 0;
         },
       }),
     );

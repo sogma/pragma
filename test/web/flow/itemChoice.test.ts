@@ -1,31 +1,35 @@
 // @vitest-environment jsdom
 import { afterEach, describe, expect, it } from "vitest";
+import type { SelectItemRequest } from "../../../src/protocol/flowExecutors.ts";
 import { chooseItem } from "../../../web/flow/itemChoice.ts";
 import { must } from "../../../web/lib/dom.ts";
 
-const request = {
-  prompt: "Choose a translation",
-  options: ["99% match\nPrice: $125", "96% match\r\nPrice: $120\n<em>US$120</em>"],
+const request: SelectItemRequest = {
+  question: "Choose a translation",
+  template: "{{match_score}}% match\n{{source}}",
+  values: [
+    { match_score: "99", source: "Price: $125" },
+    { match_score: "96", source: "Price: $120\n<em>US$120</em>" },
+  ],
   allowSkip: true,
 };
 
 afterEach(() => document.body.replaceChildren());
 
 describe("chooseItem", () => {
-  it("shows multiline options as text, and confirms only a picked item", async () => {
+  it("shows multiline values as text, and confirms only a picked item", async () => {
     const table = document.createElement("button");
     document.body.append(table);
     table.focus();
     const answer = chooseItem(document.body, request, new AbortController().signal);
     expect(document.activeElement).toBe(table);
     const group = must('[role="radiogroup"]');
-    expect(document.getElementById(group.getAttribute("aria-labelledby") ?? "")?.textContent).toBe(request.prompt);
+    expect(document.getElementById(group.getAttribute("aria-labelledby") ?? "")?.textContent).toBe(request.question);
     const apply = must<HTMLButtonElement>("button.primary");
     expect(apply.disabled).toBe(true);
     const second = group.querySelectorAll("label")[1];
-    expect(second.querySelector("strong")?.textContent).toBe("96% match");
-    expect(second.querySelector("em")).toBeNull();
-    expect(second.textContent).toContain("Price: $120\n<em>US$120</em>");
+    expect(second.querySelector("strong, em")).toBeNull();
+    expect(second.textContent).toContain("96% match\nPrice: $120\n<em>US$120</em>");
     second.click();
     expect(apply.disabled).toBe(false);
     apply.click();
@@ -36,7 +40,7 @@ describe("chooseItem", () => {
 
   it("formats the template once, preserving the diff and literal values in every choice", async () => {
     const translation = "**Viejo** {{source}}\n---\n![a](https://example.com/image.png)";
-    const markdown = {
+    const choices = {
       template: "**{{match_score}}%**\n{{source}}\n---\n*{{translation}}*",
       values: [
         { match_score: "95", source: "Winter", translation },
@@ -44,7 +48,7 @@ describe("chooseItem", () => {
       ],
       compare: { field: "source", text: "Spring" },
     };
-    const answer = chooseItem(document.body, { ...request, markdown }, new AbortController().signal);
+    const answer = chooseItem(document.body, { ...request, ...choices }, new AbortController().signal);
     const [first, second] = document.querySelectorAll("label");
     expect(must("strong", first).textContent).toBe("95%");
     expect(must("del", first).textContent).toBe("Winter");
@@ -60,11 +64,11 @@ describe("chooseItem", () => {
   });
 
   it("preserves repeated, missing and formatted placeholders in lists and code", async () => {
-    const markdown = {
+    const choices = {
       template: "- ~~{{__title__}}~~\n- `{{__title__}}`\n\n{{missing}} {{__title__:fmt}}",
       values: [{ __title__: "`**hi**`" }],
     };
-    const answer = chooseItem(document.body, { ...request, options: ["one"], markdown }, new AbortController().signal);
+    const answer = chooseItem(document.body, { ...request, ...choices }, new AbortController().signal);
     expect(must("ul li del").textContent).toBe("`**hi**`");
     expect(must("ul li code").textContent).toBe("`**hi**`");
     expect(must("ul + p").textContent).toBe("{{missing}} {{__title__:fmt}}");
@@ -72,39 +76,43 @@ describe("chooseItem", () => {
     expect(await answer).toBe(0);
   });
 
-  it("shows word changes in the title or body and selects the original option", async () => {
-    const text = "Rooms from $120";
-    const before = "Rooms from $95";
-    const prefix = "88% match\r\n";
-    const options = [before, `${prefix}${before}\n\n${before}`, text];
-    const comparison = {
-      text,
-      ranges: [
-        [{ from: 0, to: before.length }],
-        [{ from: prefix.length, to: prefix.length + before.length }],
-        [{ from: 0, to: text.length }],
-      ],
+  it("marks only the compared field, even where another value or the template repeats its text", async () => {
+    const compared = {
+      template: "**{{source}}**\nRooms from $95\n{{translation}}",
+      values: ["Rooms from $95", "Rooms from $120"].map((source) => ({ source, translation: "Rooms from $95" })),
+      compare: { field: "source", text: "Rooms from $120" },
     };
-    const answer = chooseItem(document.body, { ...request, options, comparison }, new AbortController().signal);
-    const [title, body, exact] = document.querySelectorAll("label");
-    expect(must("strong del", title).textContent).toBe("95");
-    expect(must("strong ins", title).textContent).toBe("120");
-    expect(must("strong", body).textContent).toBe("88% match");
-    expect(body.querySelectorAll("del")).toHaveLength(1);
-    expect(must("ins", body).textContent).toBe("120");
-    expect(body.textContent).toContain(`\n\n${before}`);
+    const answer = chooseItem(document.body, { ...request, ...compared }, new AbortController().signal);
+    const [changed, exact] = document.querySelectorAll("label");
+    expect(must("strong del", changed).textContent).toBe("95");
+    expect(must("strong ins", changed).textContent).toBe("120");
+    expect(changed.querySelectorAll("del, ins")).toHaveLength(2);
     expect(exact.querySelector("del, ins")).toBeNull();
-    must<HTMLElement>("ins", body).click();
+    must<HTMLElement>("ins", changed).click();
     must<HTMLButtonElement>("button.primary").click();
-    expect(await answer).toBe(2);
+    expect(await answer).toBe(1);
   });
 
   it("keeps both sides of a comparison as plain text", async () => {
-    const options = ["<b>old</b>"];
-    const comparison = { text: "<em>new</em>", ranges: [[{ from: 0, to: options[0].length }]] };
-    const answer = chooseItem(document.body, { ...request, options, comparison }, new AbortController().signal);
+    const compared = {
+      template: "{{item}}",
+      values: [{ item: "<b>old</b>" }],
+      compare: { field: "item", text: "<em>new</em>" },
+    };
+    const answer = chooseItem(document.body, { ...request, ...compared }, new AbortController().signal);
     expect(document.querySelector("b, em")).toBeNull();
     expect(must("label").textContent).toContain("new");
+    must<HTMLButtonElement>("button").click();
+    expect(await answer).toBe(0);
+  });
+
+  it("numbers an item that would show as nothing", async () => {
+    const blank = { template: "{{item}}", values: [{ item: "Dawn" }, { item: " " }] };
+    const answer = chooseItem(document.body, { ...request, ...blank }, new AbortController().signal);
+    expect([...document.querySelectorAll(".item-choice-copy")].map((copy) => copy.textContent)).toEqual([
+      "Dawn",
+      "Item 2",
+    ]);
     must<HTMLButtonElement>("button").click();
     expect(await answer).toBe(0);
   });

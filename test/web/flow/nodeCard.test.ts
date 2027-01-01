@@ -1299,77 +1299,126 @@ describe("Match Rows inputs", () => {
 });
 
 describe("Select Item's card", () => {
-  it("starts with plain labels and restores the Markdown checkbox after disconnecting its pin", () => {
-    const { cards, deps, graph } = setup();
+  const TEMPLATE = "{{match_score}}% {{source}} {{index}} {{$date}}";
+  const wire = (from: string, sourcePort: string, to: string, targetPort: string): FlowEdgeInstance => ({
+    id: `${from}-${to}-${targetPort}`,
+    source: from,
+    sourcePort,
+    target: to,
+    targetPort,
+  });
+  const comparing = wire("text-1", "text", "selectItem-1", "compare_to");
+  const wiredTemplate = wire("text-1", "text", "selectItem-1", "template");
+
+  // Its list the rows a Match Rows finds in a Table.
+  function matched(config: Record<string, unknown>, edges: FlowEdgeInstance[] = []) {
+    const fixture = setup();
+    const pick = node("selectItem", config);
+    fixture.graph.nodes.push(
+      node("loadTableRows", { tablePath: "memory.table.html" }),
+      node("matchRows"),
+      node("text"),
+      pick,
+    );
+    fixture.graph.edges.push(
+      wire("loadTableRows-1", "rows", "matchRows-1", "rows"),
+      wire("matchRows-1", "rows", pick.id, "list"),
+      ...edges,
+    );
+    vi.mocked(fixture.deps.read).mockResolvedValue({
+      kind: "table",
+      columns: [
+        { id: "source", label: "English", type: "text" },
+        { id: "translation", label: "Spanish", type: "text" },
+      ],
+      rows: [],
+    });
+    const card = fixture.cards.build(pick);
+    const menu = card.querySelector(".flow-field-key") as HTMLElement;
+    const select = menu.querySelector("select") as HTMLSelectElement;
+    const template = card.querySelector("textarea") as HTMLTextAreaElement;
+    const options = () => [...select.options].map((option) => option.textContent);
+    const type = (text: string) => {
+      template.value = text;
+      template.dispatchEvent(new Event("input"));
+    };
+    return { ...fixture, pick, card, menu, select, template, options, type };
+  }
+
+  it("has a pin for the list, each text it takes and its outputs, and a checkbox without one", () => {
+    const { cards, graph } = setup();
     const pick = node("selectItem");
     graph.nodes.push(pick);
     const card = cards.build(pick);
-    const markdown = card.querySelector('[data-config-key="markdown"] input') as HTMLInputElement;
-    expect(markdown.checked).toBe(false);
-    markdown.checked = true;
-    markdown.dispatchEvent(new Event("change"));
-    expect(pick.config.markdown).toBe("true");
-    graph.edges.push({ id: "flag", source: "source", sourcePort: "value", target: pick.id, targetPort: "markdown" });
+    const pins = [...card.querySelectorAll<HTMLElement>(".handle")].map((handle) => handle.dataset.handleid);
+    expect(pins).toEqual(["list", "question", "template", "compare_to", "item", "selected"]);
+    const box = card.querySelector('.flow-node-config [data-config-key="allowSkip"] input') as HTMLInputElement;
+    expect(box.checked).toBe(false);
+    box.checked = true;
+    box.dispatchEvent(new Event("change"));
+    expect(pick.config).toEqual({ allowSkip: "true" });
+  });
+
+  it("offers the fields its template fills to compare, once a text is wired to compare with", async () => {
+    const { cards, deps, graph, pick, card, menu, select, options, type } = matched({ template: TEMPLATE });
+    document.body.append(card);
+    await vi.waitFor(() => expect(options()).toEqual(["Choose", "match_score", "English (source)"]));
+    expect(menu.hidden).toBe(true);
+    graph.edges.push(comparing);
     cards.syncWiring(pick);
-    expect(markdown.hidden).toBe(true);
+    expect(menu.hidden).toBe(false);
     expect(deps.onLayoutChange).toHaveBeenCalledWith(pick.id);
+    select.value = "source";
+    select.dispatchEvent(new Event("change"));
+    expect(pick.config.compareField).toBe("source");
+    expect(select.dataset.tooltip).toBe("source");
+
+    type("{{translation}} {{status}}");
+    expect(options()).toEqual(["source (missing)", "Spanish (translation)"]);
+    expect(select.value).toBe("source");
+    expect(pick.config.compareField).toBe("source");
+    type("");
+    expect(menu.hidden).toBe(true);
+    type(TEMPLATE);
+    expect([menu.hidden, options()]).toEqual([false, ["match_score", "English (source)"]]);
+    expect(deps.read).toHaveBeenCalledTimes(2);
+
     graph.edges.pop();
     cards.syncWiring(pick);
-    expect([markdown.hidden, markdown.checked]).toEqual([false, true]);
+    expect(menu.hidden).toBe(true);
+    card.remove();
   });
 
-  it("offers fields from Match Rows, including a blank choice, and restores both comparison controls after wiring", async () => {
-    const { cards, deps, graph } = setup();
-    const load = node("loadTableRows", { tablePath: "memory.table.html" });
-    const match = node("matchRows");
-    const pick = node("selectItem", { compare_to: "Spring", compare_field: "source" });
-    graph.nodes.push(load, match, pick);
-    graph.edges.push(
-      { id: "rows", source: load.id, sourcePort: "rows", target: match.id, targetPort: "rows" },
-      { id: "list", source: match.id, sourcePort: "rows", target: pick.id, targetPort: "list" },
+  it("offers every field of the list while its template is wired, typed where they aren't known", async () => {
+    const { cards, graph, pick, menu, select, options } = matched({ template: "" }, [comparing, wiredTemplate]);
+    await vi.waitFor(() =>
+      expect(options()).toEqual(["Choose", "English (source)", "Spanish (translation)", "match_score"]),
     );
-    vi.mocked(deps.read).mockResolvedValue({
-      kind: "table",
-      columns: [{ id: "source", label: "English", type: "text" }],
-      rows: [],
-    });
-    const card = cards.build(pick);
-    const text = card.querySelector('[data-config-key="compare_to"] input') as HTMLInputElement;
-    const field = card.querySelector(".flow-field-key") as HTMLElement;
-    const select = field.querySelector("select") as HTMLSelectElement;
-    await vi.waitFor(() => expect(select.hidden).toBe(false));
-    expect([...select.options].map((option) => option.textContent)).toEqual([
-      "None",
-      "English (source)",
-      "match_score",
-    ]);
-    expect(select.dataset.tooltip).toBe("source");
-    for (const port of ["compare_to", "compare_field"]) {
-      graph.edges.push({ id: port, source: "other", sourcePort: "text", target: pick.id, targetPort: port });
-    }
+    graph.edges = [comparing, wiredTemplate];
     cards.syncWiring(pick);
-    expect([text.hidden, field.hidden]).toEqual([true, true]);
-    graph.edges.splice(2);
-    cards.syncWiring(pick);
-    expect([text.hidden, field.hidden, text.value, select.value]).toEqual([false, false, "Spring", "source"]);
-    select.value = "";
-    select.dispatchEvent(new Event("change"));
-    expect(pick.config.compare_field).toBe("");
-    expect(select.dataset.tooltip).toBeUndefined();
+    const input = menu.querySelector("input") as HTMLInputElement;
+    await vi.waitFor(() => expect([menu.hidden, select.hidden, input.hidden]).toEqual([false, true, false]));
+    input.value = "title";
+    input.dispatchEvent(new Event("input"));
+    expect(pick.config.compareField).toBe("title");
   });
 
-  it("keeps multiline labels through editing, wiring and disconnecting the template", () => {
-    const { cards, deps, graph } = setup();
-    const pick = node("selectItem", { template: "{{index}}\n{{source}}" });
-    graph.nodes.push(pick);
-    const card = cards.build(pick);
-    const template = card.querySelector(".flow-node-inputs textarea") as HTMLTextAreaElement;
+  it("offers the template's own names to compare where the list's fields aren't known", () => {
+    const { cards, graph } = setup([comparing]);
+    const pick = node("selectItem", { template: "{{index}}. {{item}} {{title}}" });
+    graph.nodes.push(node("text"), pick);
+    const menu = cards.build(pick).querySelector(".flow-field-key") as HTMLElement;
+    expect(menu.hidden).toBe(false);
+    expect([...menu.querySelectorAll("option")].map((option) => option.value)).toEqual(["", "item", "title"]);
+  });
+
+  it("keeps a multiline template through editing, wiring and disconnecting it", () => {
+    const { cards, deps, graph, pick, template, type } = matched({ template: "{{index}}\n{{source}}" });
     expect(template.value).toBe("{{index}}\n{{source}}");
-    template.value += "\n{{translation}}";
-    template.dispatchEvent(new Event("input"));
+    type("{{index}}\n{{source}}\n{{translation}}");
     expect(pick.config.template).toBe("{{index}}\n{{source}}\n{{translation}}");
     expect(deps.persistGraph).toHaveBeenCalledOnce();
-    graph.edges.push({ id: "e", source: "source", sourcePort: "text", target: pick.id, targetPort: "template" });
+    graph.edges.push(wiredTemplate);
     cards.syncWiring(pick);
     expect(template.hidden).toBe(true);
     expect(deps.onLayoutChange).toHaveBeenCalledWith(pick.id);
@@ -1379,11 +1428,15 @@ describe("Select Item's card", () => {
     expect(template.value).toBe(pick.config.template);
   });
 
-  it("makes the template read-only on a locked card", () => {
+  it("can't be changed on a locked card, its texts still selectable", () => {
     const { cards, deps } = setup();
     deps.fileLocked = () => true;
-    const card = cards.build(node("selectItem"));
-    expect(card.querySelector("textarea")?.readOnly).toBe(true);
+    const card = cards.build(node("selectItem", { template: "{{item}}" }));
+    expect(
+      [...card.querySelectorAll<HTMLInputElement>('textarea, input[type="text"]')].map((box) => box.readOnly),
+    ).toEqual([true, true, true]);
+    const picks = [...card.querySelectorAll<HTMLInputElement | HTMLSelectElement>('select, input[type="checkbox"]')];
+    expect(picks.map((box) => box.disabled)).toEqual([true, true]);
   });
 });
 
@@ -3376,6 +3429,31 @@ describe("the placeholders a card offers", () => {
     expect(flowNode.config.name).toBe("Shots {{$date}}");
     expect(deps.persistGraph).toHaveBeenCalled();
     el.remove();
+  });
+
+  it("offers a Select Item's template the fields of its list, once they are read", async () => {
+    const { cards, deps, graph } = setup([
+      { id: "e", source: "loadTableRows-1", sourcePort: "rows", target: "selectItem-1", targetPort: "list" },
+    ]);
+    vi.mocked(deps.read).mockResolvedValue({
+      kind: "table",
+      columns: [{ id: "source", label: "English", type: "text" }],
+      rows: [],
+    });
+    const pick = node("selectItem");
+    graph.nodes.push(node("loadTableRows", { tablePath: "memory.table.html" }), pick);
+    const card = cards.build(pick);
+    document.body.appendChild(card);
+    const template = card.querySelector("textarea") as HTMLTextAreaElement;
+    begin(template, "{{");
+    expect(offered().slice(0, 3)).toEqual(["{{item}}", "{{index}}", "{{$date}}"]);
+    await vi.waitFor(() => {
+      begin(template, "{{");
+      expect(offered().slice(0, 3)).toEqual(["{{source}}", "{{index}}", "{{$date}}"]);
+    });
+    begin(card.querySelector(".flow-port-row > input") as HTMLInputElement, "{{");
+    expect(offered()[0]).toBe("{{$date}}");
+    card.remove();
   });
 
   it("offers them in a Choice's options too", () => {

@@ -40,51 +40,6 @@
   min-height: 40px;
 }
 
-/* The template starts below Select Item's last output. Its width can
-   span the card while the prompt stays clear of the output labels. */
-.flow-node[data-node-type="selectItem"] .flow-node-body {
-  container: item-fields / inline-size;
-}
-
-.flow-node-inputs:has(> .flow-port-row > textarea) {
-  flex-basis: 0;
-}
-
-.flow-port-row.has-widget:has(> textarea) {
-  flex-direction: column;
-  align-items: stretch;
-  gap: 2px;
-}
-
-.flow-port-row.has-widget:has(> textarea) > .handle {
-  top: 10px;
-}
-
-.flow-port-row.has-widget > textarea {
-  width: calc(100cqw - 28px);
-  margin-left: 14px;
-  padding: 3px 6px;
-  font-size: var(--small-font-size);
-  cursor: text;
-  resize: none;
-}
-
-@container item-fields (width < 264px) {
-  .flow-port-row.has-widget:has(> :is(input[type="text"], .flow-field-key)) {
-    flex-wrap: wrap;
-    gap: 2px;
-  }
-
-  .flow-port-row.has-widget > :is(input[type="text"], .flow-field-key) {
-    flex-basis: 100%;
-    margin-left: 14px;
-  }
-
-  .flow-port-row.has-widget:has(> :is(input[type="text"], .flow-field-key)) > .handle {
-    top: 10px;
-  }
-}
-
 /* Matches .flow-port-row.has-widget select rather than the text-field style
    above; the two aren't meant to converge. */
 .flow-config-field select,

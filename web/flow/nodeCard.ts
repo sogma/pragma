@@ -152,6 +152,7 @@ import {
   type AddRowPicker,
   type ClipPicker,
   COLUMN_ROUTES,
+  type CompareFieldPicker,
   createPickers,
   type FieldPicker,
   folderPickKey,
@@ -572,6 +573,8 @@ export function createNodeCards(deps: NodeCardDeps): NodeCards {
   const sourceDependentEls = new Map<string, { el: HTMLElement; portId: string }>();
   // Field and column lists that follow the wires into their node.
   const sourceRefreshers = new Map<string, () => void>();
+  // Each Select Item's compared field, which also knows what its template can fill.
+  const comparePickers = new Map<string, CompareFieldPicker>();
   // What names a node's filter chips again when a value wired into it is
   // renamed. Kept apart from the refreshers above, which read files, since a
   // name changes on every key typed.
@@ -1159,6 +1162,14 @@ export function createNodeCards(deps: NodeCardDeps): NodeCards {
     fieldDefaults.set(row, () => node.config[field.key] !== "true" && !(node.exposed ?? []).includes(field.key));
   }
 
+  // What a node's other settings show or hide, after one of them changed.
+  function syncFields(nodeId: string): void {
+    const syncers = fieldSyncers.get(nodeId);
+    if (!syncers) return;
+    for (const sync of syncers) sync();
+    deps.onLayoutChange(nodeId);
+  }
+
   function createConfigField(
     node: FlowNodeInstance,
     field: FlowNodeConfigField,
@@ -1195,10 +1206,7 @@ export function createNodeCards(deps: NodeCardDeps): NodeCards {
       node.config[field.key] = value;
       persistGraph();
       showConfigPinValues(node);
-      const syncers = fieldSyncers.get(node.id);
-      if (!syncers) return;
-      for (const sync of syncers) sync();
-      deps.onLayoutChange(node.id);
+      syncFields(node.id);
     };
 
     if (field.type === "integer") {
@@ -1467,6 +1475,7 @@ export function createNodeCards(deps: NodeCardDeps): NodeCards {
     const save = (value: string) => {
       node.config[port.id] = value;
       persistGraph();
+      syncFields(node.id);
     };
     let control: HTMLElement;
     const modelField = createNodeModelField(deps.modelFields, node, widget, currentValue, persistGraph, () =>
@@ -1498,7 +1507,9 @@ export function createNodeCards(deps: NodeCardDeps): NodeCards {
       control = input;
     } else {
       const input = createTextWidget(widget, currentValue(), save);
-      attachPlaceholderSuggestions(input, () => fieldChoices(node.type, port.id, new Date()));
+      attachPlaceholderSuggestions(input, () =>
+        fieldChoices(node.type, port.id, new Date(), comparePickers.get(node.id)?.fields()),
+      );
       control = input;
     }
     control.classList.add("nodrag");
@@ -1871,6 +1882,21 @@ export function createNodeCards(deps: NodeCardDeps): NodeCards {
     if (whileWired) sourceDependentEls.set(node.id, { el: select, portId: port.id });
 
     row.append(handle, label, select);
+    return row;
+  }
+
+  // Select Item's `compare_to`: the pin, and beside it the field compared with
+  // the wired text. On a row of its own the menu would offer a choice that does
+  // nothing until something is wired.
+  function createComparePortRow(node: FlowNodeInstance, port: FlowPort): HTMLDivElement {
+    const row = createPortRow(node, port, "target");
+    row.classList.add("has-widget");
+    row.dataset.configKey = "compareField";
+    const picker = pickers.createCompareFieldPicker(node);
+    comparePickers.set(node.id, picker);
+    sourceRefreshers.set(node.id, picker.refresh);
+    fieldSyncers.set(node.id, [...(fieldSyncers.get(node.id) ?? []), picker.show]);
+    row.append(picker.el);
     return row;
   }
 
@@ -3027,6 +3053,10 @@ export function createNodeCards(deps: NodeCardDeps): NodeCards {
         inputsEl.appendChild(createAffixPortRow(flowNode, port, definition.affix.whileWired === true));
         continue;
       }
+      if (flowNode.type === "selectItem" && port.id === "compare_to") {
+        inputsEl.appendChild(createComparePortRow(flowNode, port));
+        continue;
+      }
       const frame = FRAME_KINDS.find((kind) => definition.framePorts?.[kind] === port.id);
       if (frame) {
         inputsEl.appendChild(createFrameRow(flowNode, frame, port));
@@ -3318,7 +3348,9 @@ export function createNodeCards(deps: NodeCardDeps): NodeCards {
 
     el.append(titleEl, bodyEl, contentEl, createResizeHandle(flowNode, el), descriptionEl);
     if (deps.fileLocked()) {
-      for (const row of el.querySelectorAll<HTMLElement>(".flow-port-row, .flow-add-variable-row")) {
+      for (const row of el.querySelectorAll<HTMLElement>(
+        ".flow-port-row, .flow-add-variable-row, .flow-config-field",
+      )) {
         if (flowNode.type === MATCH_ROWS_NODE_TYPE && row.parentElement === outputsEl) continue;
         lockFieldControls(row);
       }
@@ -3537,6 +3569,7 @@ export function createNodeCards(deps: NodeCardDeps): NodeCards {
       textboxEls.delete(nodeId);
       sourceDependentEls.delete(nodeId);
       sourceRefreshers.delete(nodeId);
+      comparePickers.delete(nodeId);
       chipRelabelers.delete(nodeId);
       slotAddRefreshers.delete(nodeId);
       fieldSyncers.delete(nodeId);
@@ -3591,6 +3624,7 @@ export function createNodeCards(deps: NodeCardDeps): NodeCards {
         addPins,
         sourceDependentEls,
         sourceRefreshers,
+        comparePickers,
         chipRelabelers,
         slotAddRefreshers,
         fieldSyncers,

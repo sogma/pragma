@@ -134,6 +134,7 @@
 @import "./styles/flow/word-diff.css" layer(components);
 @import "./styles/flow/match-rows.css" layer(components);
 @import "./styles/flow/match-rows-output.css" layer(components);
+@import "./styles/flow/select-item.css" layer(components);
 @import "./styles/flow/card-media.css" layer(components);
 @import "./styles/flow/class-query.css" layer(components);
 @import "./styles/flow/fold-line.css" layer(components);

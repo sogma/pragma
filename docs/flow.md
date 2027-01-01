@@ -894,16 +894,17 @@ Proposes `text` over the [bound selection](protocol.md#actions). A nonempty list
 
 **Select Item**: pauses the run for a choice and gives the selected list item.
 
-- **Inputs:** `list: object`, `prompt: text` (text widget), `template: text` (text widget), `markdown: boolean` (checkbox widget), `compare_to: text` (text widget), `compare_field: text` (column widget), `allow_skip: boolean` (checkbox widget)
-- **Outputs:** `item: object`, `index: number`, `selected: boolean`
+- **Inputs:** `list: object`, `question: text` (text widget), `template: text` (text widget), `compare_to: text` (optional)
+- **Outputs:** `item: object`, `selected: boolean`
+- **Config:** `compareField`, `allowSkip`
 
-Shows the choices in list order under `prompt`, defaulting to “Select an item”. An empty `template` shows each value as text, with lists and records as JSON. A template fills `{{index}}` with the position from 1, `{{item}}` with a scalar item and `{{field}}` with a record's top-level field as [Get Field](#getfield) reads it. Unknown placeholders stay as written. Each label is filled once.
+Shows the choices in list order under `question`, defaulting to “Select an item”. `template` is Markdown with bold, italics, strikethrough, inline code, paragraphs, lists and dividers (`---` even directly below text). Links, embeds and HTML stay inactive.
 
-Labels default to plain text with a bold first line. Enable `markdown` for bold, italics, strikethrough, inline code, paragraphs, lists and dividers (`---` even directly below text). Values stay literal. Links, embeds and HTML stay inactive.
+A template fills `{{index}}` with the position from 1, `{{item}}` with a scalar item and `{{field}}` with a record's top-level field as [Get Field](#getfield) reads it. Unknown placeholders stay as written. Each label is filled once and values stay literal. An empty template shows each item whole, with lists and records as JSON.
 
-With both comparison inputs nonblank after trimming, show word changes from each `compare_field` placeholder's value to `compare_to`. Use `item` for a scalar. Exact matches, other fields and `{{index}}` show no changes.
+When `compare_to` is nonblank after trimming, show word changes from each `compareField` placeholder's value to it. Use `item` for a scalar. An empty template compares whole items, in a list of scalars only. Exact matches, other fields and `{{index}}` show no changes.
 
-Choosing gives the original item, its position and `true`. A skip, offered when `allow_skip` is set, gives no `item`, an `index` of 0 and `selected` of `false`. Nodes depending on `item` are skipped. An empty list skips without asking. Other input shapes fail. A [For Each](#foreach) asks in item order.
+Choosing gives the original item and `true`. A skip, offered when `allowSkip` is set, gives no `item` and `selected` of `false`. Nodes depending on `item` are skipped. An empty list skips without asking. Other input shapes fail. A [For Each](#foreach) asks in item order.
 
 ### `showResult`
 

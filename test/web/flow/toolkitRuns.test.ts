@@ -191,7 +191,8 @@ describe("a run's ask", () => {
     runs.show("shots.md");
     const listed = add("Pick shots");
     const controller = new AbortController();
-    const request = { prompt: "Pick a shot", options: ["Dawn", "Dusk"], allowSkip: false };
+    const values = [{ item: "Dawn" }, { item: "Dusk" }];
+    const request = { question: "Pick a shot", template: "{{item}}", values, allowSkip: false };
     const first = listed.selectItem(request, controller.signal);
     const radio = element.querySelectorAll("input")[1];
     radio.focus();

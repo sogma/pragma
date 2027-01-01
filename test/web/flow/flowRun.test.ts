@@ -1042,7 +1042,7 @@ describe("flowRun Select Item", () => {
     return setUp({
       nodes: [
         node("rows", "loadTableRows", { tablePath: "titles.table.html" }),
-        node("pick", "selectItem", { prompt: "Pick a title", template: "{{title}}", allow_skip: "true" }),
+        node("pick", "selectItem", { question: "Pick a title", template: "{{title}}", allowSkip: "true" }),
         node("title", "getField", { field1Key: "title" }),
         node("show", "showResult"),
       ],

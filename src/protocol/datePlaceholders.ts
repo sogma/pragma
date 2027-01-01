@@ -198,6 +198,15 @@ export function placeholderPattern(): RegExp {
   return new RegExp(PLACEHOLDER_SOURCE, "g");
 }
 
+/** The names in `text` that data fills, each once, in the order written. A
+ * `$` or a format marks a placeholder only the host fills. */
+export function placeholderNames(text: string): string[] {
+  const names = [...text.matchAll(PLACEHOLDER)].flatMap(([, name, format]) =>
+    format !== undefined || name.startsWith("$") ? [] : [name],
+  );
+  return [...new Set(names)];
+}
+
 /** `text` with each placeholder `fill` gives a value for replaced, in one
  * pass: a value put in is never read for placeholders again, so a wired text
  * or a title that mentions `{{$date}}` keeps it. */

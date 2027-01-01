@@ -594,7 +594,7 @@ describe("runToolkitAction in a Table", () => {
     expect(permissions.ensureAll).toHaveBeenCalledOnce();
   });
 
-  it.each(["selected", "index"])("refuses a write fed by %s even with another guarded writer", async (port) => {
+  it("refuses a write fed by selected even with another guarded writer", async () => {
     const graph = {
       nodes: [
         ...onFocus.nodes,
@@ -606,7 +606,7 @@ describe("runToolkitAction in a Table", () => {
         ...onFocus.edges,
         edge("focus", "row", "choose", "list"),
         edge("choose", "item", "good", "row"),
-        edge("choose", port, "bad", "row"),
+        edge("choose", "selected", "bad", "row"),
       ],
     };
     const { invocation, deps, permissions } = inTable(graph, { activeRow: focus });

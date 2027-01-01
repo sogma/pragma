@@ -1,40 +1,40 @@
 .flow-item-choice,
-.item-choice-options,
-.item-choice-copy {
+.item-choice-options {
   display: flex;
   flex-direction: column;
   gap: 6px;
 }
 
-.item-choice-copy.markdown {
-  display: block;
-  white-space: normal;
+.item-choice-copy {
+  flex: 1;
+  min-width: 0;
+  user-select: text;
 }
 
-.item-choice-copy.markdown :is(p, ol, ul) {
+.item-choice-copy :is(p, ol, ul) {
   margin: 0;
 }
 
-.item-choice-copy.markdown p,
+.item-choice-copy p,
 .item-choice-value {
   white-space: pre-wrap;
 }
 
-.item-choice-copy.markdown :is(ul, ol) {
+.item-choice-copy :is(ul, ol) {
   padding-inline-start: 1.5em;
 }
 
-.item-choice-copy.markdown :is(p, ul, ol) + :is(p, ul, ol) {
+.item-choice-copy :is(p, ul, ol) + :is(p, ul, ol) {
   margin-top: 5px;
 }
 
-.item-choice-copy.markdown hr {
+.item-choice-copy hr {
   margin: 7px 0;
   border: none;
   border-top: 1px solid var(--border-color);
 }
 
-.item-choice-copy.markdown code {
+.item-choice-copy code {
   padding: 1px 3px;
   border-radius: var(--control-radius);
   background: var(--bg-inset);
@@ -50,7 +50,7 @@
   color: var(--text-primary);
 }
 
-.item-choice-prompt {
+.item-choice-question {
   font-size: var(--ui-font-size);
   white-space: pre-wrap;
 }
@@ -100,14 +100,6 @@
   margin: 2px 0 0;
   accent-color: var(--color-accent);
   cursor: pointer;
-}
-
-.item-choice-copy {
-  flex: 1;
-  min-width: 0;
-  gap: 3px;
-  white-space: pre-wrap;
-  user-select: text;
 }
 
 .item-choice-option kbd {

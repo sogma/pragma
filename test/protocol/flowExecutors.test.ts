@@ -7,6 +7,7 @@ import {
   NODE_EXECUTORS,
   type NodeExecutionContext,
   type PortValue,
+  type SelectItemRequest,
   spendEntry,
 } from "../../src/protocol/flowExecutors.ts";
 import { applyRunInputs } from "../../src/protocol/flowInputs.ts";
@@ -4246,137 +4247,121 @@ describe("Active Row", () => {
 
 describe("Select Item", () => {
   const pick = nodeOf("selectItem", {
-    prompt: "Choose",
+    question: "Choose",
     template: "{{index}} · {{source}}\n{{match_score}}%",
-    allow_skip: "true",
+    allowSkip: "true",
   });
   const listOf = (...value: unknown[]): PortValue => ({ type: "object", value });
-  const skipped = { index: { type: "number", value: 0 }, selected: { type: "boolean", value: false } };
+  const skipped = { selected: { type: "boolean", value: false } };
 
-  it("formats once, passing only labels to the host and keeping the chosen object intact", async () => {
+  it("gives the host only the values its template fills and keeps the chosen object intact", async () => {
     const first = { source: "{{source}}", translation: "one", match_score: 97 };
     const second = { ...first, translation: "two" };
     const selectItem = vi.fn(async () => 2);
     const outputs = await NODE_EXECUTORS.selectItem(pick, { list: listOf(first, second) }, context({ selectItem }));
     expect(selectItem).toHaveBeenCalledWith({
-      prompt: "Choose",
-      options: ["1 · {{source}}\n97%", "2 · {{source}}\n97%"],
+      question: "Choose",
+      template: pick.config.template,
+      values: [
+        { index: "1", source: "{{source}}", match_score: "97" },
+        { index: "2", source: "{{source}}", match_score: "97" },
+      ],
       allowSkip: true,
     });
-    expect(outputs.index).toEqual({ type: "number", value: 2 });
+    expect(Object.keys(outputs).sort()).toEqual(["item", "selected"]);
     expect(outputs.selected).toEqual({ type: "boolean", value: true });
     expect(outputs.item.type === "object" && outputs.item.value).toBe(second);
   });
 
-  it("marks only the filled field, even when other fields and literal text repeat it", async () => {
-    const item = { source: "old", translation: "old", hidden: "private" };
-    const selectItem = vi.fn(async () => 1);
-    const inputs = {
-      list: listOf(item, { translation: "old" }),
-      template: textOf("{{translation}} {{source}} old {{source}} {{source:fmt}}"),
-      compare_field: textOf("source"),
-      compare_to: textOf(" new "),
-    };
-    const outputs = await NODE_EXECUTORS.selectItem(pick, inputs, context({ selectItem }));
-    expect(selectItem).toHaveBeenCalledWith({
-      prompt: "Choose",
-      options: ["old old old old {{source:fmt}}", "old {{source}} old {{source}} {{source:fmt}}"],
-      comparison: {
-        text: "new",
-        ranges: [
-          [
-            { from: 4, to: 7 },
-            { from: 12, to: 15 },
-          ],
-          [],
-        ],
-      },
-      allowSkip: true,
-    });
-    expect(outputs.item.type === "object" && outputs.item.value).toBe(item);
-  });
-
-  it("keeps Markdown separate from literal values and sends only the fields used by the template", async () => {
-    const template = "**{{index}}** {{source}}\n---\n{{translation}}";
-    const node = nodeOf("selectItem", { template, compare_to: "new", compare_field: "source" });
-    const item = { source: "**old**", translation: "{{source}}", hidden: "private" };
-    const selectItem = vi.fn(async () => 1);
-    const result = await NODE_EXECUTORS.selectItem(
-      node,
-      { list: listOf(item), markdown: { type: "boolean", value: true } },
+  it("gives no value where an item can't fill the placeholder", async () => {
+    const template = "{{source}} {{source:fmt}} {{item}} {{__proto__}}";
+    const selectItem = vi.fn(async (_request: SelectItemRequest) => 1);
+    await NODE_EXECUTORS.selectItem(
+      nodeOf("selectItem", { template }),
+      { list: listOf({ source: "A" }, { translation: "B" }, "C", ["D"]) },
       context({ selectItem }),
     );
-    expect(selectItem).toHaveBeenCalledWith({
-      prompt: "Select an item",
-      options: ["**1** **old**\n---\n{{source}}"],
-      markdown: {
-        template,
-        values: [{ index: "1", source: "**old**", translation: "{{source}}" }],
-        compare: { field: "source", text: "new" },
-      },
+    expect(selectItem.mock.calls[0][0]).toEqual({
+      question: "Select an item",
+      template,
+      values: [{ source: "A" }, {}, { item: "C" }, {}],
       allowSkip: false,
     });
-    expect(result.item.type === "object" && result.item.value).toBe(item);
   });
 
-  it("lets a false wire disable Markdown and keeps untemplated values literal", async () => {
-    const node = nodeOf("selectItem", { markdown: "true", template: "{{item}}" });
-    const list = listOf("**literal**");
+  it("shows whole items where the template is blank, records as JSON", async () => {
     const selectItem = vi.fn(async () => 1);
-    const run = context({ selectItem });
-    await NODE_EXECUTORS.selectItem(node, { list, markdown: { type: "boolean", value: false } }, run);
-    await NODE_EXECUTORS.selectItem(node, { list, template: textOf("") }, run);
-    for (const n of [1, 2]) {
-      expect(selectItem).toHaveBeenNthCalledWith(n, {
-        prompt: "Select an item",
-        options: ["**literal**"],
-        allowSkip: false,
+    const list = listOf("**literal**", { source: "A" }, ["B"], null);
+    await NODE_EXECUTORS.selectItem(pick, { list, template: textOf(" \n") }, context({ selectItem }));
+    expect(selectItem).toHaveBeenCalledWith({
+      question: "Choose",
+      template: "{{item}}",
+      values: [{ item: "**literal**" }, { item: '{"source":"A"}' }, { item: '["B"]' }, { item: "null" }],
+      allowSkip: true,
+    });
+  });
+
+  describe("comparing", () => {
+    async function compared(config: Record<string, unknown>, list: unknown[], text = " new ") {
+      const selectItem = vi.fn(async (_request: SelectItemRequest) => 1);
+      const inputs = { list: listOf(...list), compare_to: textOf(text) };
+      await NODE_EXECUTORS.selectItem(nodeOf("selectItem", config), inputs, context({ selectItem }));
+      return selectItem.mock.calls[0][0].compare;
+    }
+    const rows = [{ translation: "old" }, { source: "old", translation: "old" }];
+    const template = "{{source}}: {{translation}}";
+
+    it("names the field its template shows, or the whole item where a list of texts has no template", async () => {
+      expect(await compared({ template, compareField: "source" }, rows)).toEqual({ field: "source", text: "new" });
+      expect(await compared({ template: "{{item}}", compareField: "item" }, ["old"])).toEqual({
+        field: "item",
+        text: "new",
       });
-    }
+      expect(await compared({ compareField: "source" }, ["old", 2])).toEqual({ field: "item", text: "new" });
+    });
+
+    it("reads a typed field's name without the spaces around it", async () => {
+      expect(await compared({ template, compareField: " source " }, rows)).toEqual({ field: "source", text: "new" });
+    });
+
+    it.each([
+      ["a blank text", { template, compareField: "source" }, rows, " "],
+      ["no field", { template }, rows],
+      ["a field the template leaves out", { template: "{{translation}}", compareField: "source" }, rows],
+      ["a field no item has", { template: "{{status}}", compareField: "status" }, rows],
+      ["the position", { template: "{{index}}", compareField: "index" }, rows],
+      ["whole records", { compareField: "source" }, ["old", ...rows]],
+    ])("compares nothing for %s", async (_name, config, list, text?: string) => {
+      expect(await compared(config, list, text)).toBeUndefined();
+    });
+
+    it("takes the text from a wire alone", async () => {
+      const selectItem = vi.fn(async (_request: SelectItemRequest) => 1);
+      const node = nodeOf("selectItem", { template, compareField: "source", compare_to: "new" });
+      await NODE_EXECUTORS.selectItem(node, { list: listOf(...rows) }, context({ selectItem }));
+      expect(selectItem.mock.calls[0][0].compare).toBeUndefined();
+    });
   });
 
-  it("compares scalar items and disables the comparison on a blank wire or an unused field", async () => {
-    const node = nodeOf("selectItem", { template: "{{item}}", compare_to: "new", compare_field: "item" });
-    const inputs = { list: listOf("old") };
-    const selectItem = vi.fn(async () => 1);
-    const run = context({ selectItem });
-    await NODE_EXECUTORS.selectItem(node, inputs, run);
+  it("lets a wired blank take the place of the typed question, and refuses a skip it doesn't offer", async () => {
+    const selectItem = vi.fn(async () => 0);
+    const node = nodeOf("selectItem", { question: "Choose", template: "{{item}}" });
+    const inputs = { list: listOf("A", "B"), question: textOf(" ") };
+    await expect(NODE_EXECUTORS.selectItem(node, inputs, context({ selectItem }))).rejects.toThrow(/from the list/);
     expect(selectItem).toHaveBeenCalledWith({
-      prompt: "Select an item",
-      options: ["old"],
-      comparison: { text: "new", ranges: [[{ from: 0, to: 3 }]] },
+      question: "Select an item",
+      template: "{{item}}",
+      values: [{ item: "A" }, { item: "B" }],
       allowSkip: false,
     });
-    for (const [port, value] of Object.entries({ compare_to: "", compare_field: "", template: "old" })) {
-      await NODE_EXECUTORS.selectItem(node, { ...inputs, [port]: textOf(value) }, run);
-      expect(selectItem).toHaveBeenLastCalledWith({ prompt: "Select an item", options: ["old"], allowSkip: false });
-    }
-  });
-
-  it("lets a wired blank and false override stored fields and refuses a disallowed skip", async () => {
-    const selectItem = vi.fn(async () => 0);
-    const inputs = {
-      list: listOf("A", "B"),
-      prompt: textOf(""),
-      template: textOf(""),
-      allow_skip: { type: "boolean", value: false } as const,
-    };
-    await expect(NODE_EXECUTORS.selectItem(pick, inputs, context({ selectItem }))).rejects.toThrow(/from the list/);
-    expect(selectItem).toHaveBeenCalledWith({ prompt: "Select an item", options: ["A", "B"], allowSkip: false });
   });
 
   it("skips without giving an item, asking only for a nonempty list", async () => {
     const selectItem = vi.fn(async () => 0);
     expect(await NODE_EXECUTORS.selectItem(pick, { list: listOf() }, context({ selectItem }))).toEqual(skipped);
     expect(selectItem).not.toHaveBeenCalled();
-    expect(
-      await NODE_EXECUTORS.selectItem(
-        pick,
-        { list: listOf("one"), template: textOf("{{item}}") },
-        context({ selectItem }),
-      ),
-    ).toEqual(skipped);
-    expect(selectItem).toHaveBeenCalledWith({ prompt: "Choose", options: ["one"], allowSkip: true });
+    expect(await NODE_EXECUTORS.selectItem(pick, { list: listOf("one") }, context({ selectItem }))).toEqual(skipped);
+    expect(selectItem).toHaveBeenCalledOnce();
   });
 
   it("refuses a non-list, missing host or invalid choice", async () => {

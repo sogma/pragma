@@ -7,7 +7,7 @@ import { wordDiff } from "./wordDiff.ts";
 // Concurrent runs in Tools must never share a native radio group.
 let choiceCount = 0;
 
-function markdownChoices({ template, values, compare }: NonNullable<SelectItemRequest["markdown"]>) {
+function choiceLabels({ template, values, compare }: SelectItemRequest) {
   // Parse once, with opaque slots so even a field named __title__ can't
   // become emphasis. Insert values only after the markup is complete.
   const slots: { key: string; raw: string }[] = [];
@@ -32,7 +32,7 @@ function markdownChoices({ template, values, compare }: NonNullable<SelectItemRe
     if (at) text.data = text.data.slice(at);
   }
   return (index: number) => {
-    const copy = el("span", "item-choice-copy markdown");
+    const copy = el("span", "item-choice-copy");
     copy.dir = "auto";
     copy.append(fragment.cloneNode(true));
     const row = values[index];
@@ -46,41 +46,14 @@ function markdownChoices({ template, values, compare }: NonNullable<SelectItemRe
   };
 }
 
-function choiceCopy(option: string, index: number, comparison: SelectItemRequest["comparison"]) {
-  const copy = el("span", "item-choice-copy");
-  copy.dir = "auto";
-  const title = el("strong");
-  copy.append(title);
-  let part = title;
-  function append(text: string) {
-    const lineBreak = part === title && /\r?\n/.exec(text);
-    if (!lineBreak) return part.append(text);
-    title.append(text.slice(0, lineBreak.index));
-    part = el("span", undefined, text.slice(lineBreak.index + lineBreak[0].length));
-    copy.append(part);
-  }
-
-  let at = 0;
-  if (comparison) {
-    for (const { from, to } of comparison.ranges[index]) {
-      append(option.slice(at, from));
-      part.append(wordDiff(option.slice(from, to), comparison.text));
-      at = to;
-    }
-  }
-  append(option.slice(at));
-  if (!copy.textContent.trim()) title.textContent = `Item ${index + 1}`;
-  return copy;
-}
-
 /** Resolves with the position from 1, or 0 for Skip. Leaving the row
- * aborts the prompt without answering it. */
+ * aborts the question without answering it. */
 export async function chooseItem(host: HTMLElement, request: SelectItemRequest, signal: AbortSignal): Promise<number> {
   signal.throwIfAborted();
-  if (request.options.length === 0) return 0;
+  if (request.values.length === 0) return 0;
 
   const box = el("div", "flow-item-choice");
-  const heading = el("strong", "item-choice-prompt", request.prompt);
+  const heading = el("strong", "item-choice-question", request.question);
   heading.id = `item-choice-${++choiceCount}`;
   const list = el("div", "item-choice-options");
   list.setAttribute("role", "radiogroup");
@@ -91,8 +64,8 @@ export async function chooseItem(host: HTMLElement, request: SelectItemRequest, 
   apply.disabled = true;
 
   let selected = 0;
-  const markdown = request.markdown && markdownChoices(request.markdown);
-  const radios = request.options.map((option, index) => {
+  const labelOf = choiceLabels(request);
+  const radios = request.values.map((_, index) => {
     const label = el("label", "card item-choice-option");
     const radio = el("input");
     radio.type = "radio";
@@ -102,7 +75,7 @@ export async function chooseItem(host: HTMLElement, request: SelectItemRequest, 
       apply.disabled = false;
       label.scrollIntoView?.({ block: "nearest" });
     });
-    label.append(radio, markdown ? markdown(index) : choiceCopy(option, index, request.comparison));
+    label.append(radio, labelOf(index));
     if (index < 9) {
       const key = el("kbd", "caption", String(index + 1));
       key.setAttribute("aria-hidden", "true");

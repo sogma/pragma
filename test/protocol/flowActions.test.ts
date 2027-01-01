@@ -508,15 +508,16 @@ describe("a Button's click", () => {
       assert.isDefined(prepared);
       const result = await runPrepared(prepared, run);
       expect([...result.errors]).toEqual([]);
-      expect(run.selectItem).toHaveBeenCalledWith(
-        expect.objectContaining({
-          allowSkip: true,
-          options: [expect.stringContaining("**88% match**\nWinter"), expect.stringContaining("**65% match**\nSpring")],
-          markdown: expect.objectContaining({
-            compare: { field: "source", text: table.rows[2].values.source },
-          }),
-        }),
-      );
+      expect(run.selectItem).toHaveBeenCalledWith({
+        question: "Choose a draft translation",
+        template: "**{{match_score}}% match**\n{{source}}\n---\n{{translation}}",
+        values: [
+          { match_score: "88", source: expect.stringMatching(/^Winter/), translation: expect.any(String) },
+          { match_score: "65", source: expect.stringMatching(/^Spring/), translation: expect.any(String) },
+        ],
+        compare: { field: "source", text: table.rows[2].values.source },
+        allowSkip: true,
+      });
       if (index) {
         expect(run.access.updateRow).toHaveBeenCalledExactlyOnceWith("flow", run.flowPath, `space:${path}`, {
           match: table.rows[2].values,

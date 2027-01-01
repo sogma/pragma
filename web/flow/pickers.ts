@@ -12,6 +12,7 @@ import { ADJUST_KEY, LUT_PATH_KEY, lutPathOf } from "../../src/protocol/adjustme
 import type { ClipFacts, PickedImagePayload } from "../../src/protocol/api.ts";
 import { formatAspectRatio } from "../../src/protocol/aspectRatio.ts";
 import { columnIdOf } from "../../src/protocol/columnId.ts";
+import { placeholderNames } from "../../src/protocol/datePlaceholders.ts";
 import { type PortValue, rootPathOf } from "../../src/protocol/flowExecutors.ts";
 import { nodeLabel } from "../../src/protocol/flowInputs.ts";
 import { FLOW_NODE_REGISTRY, type FlowNodeInputWidget, nodePorts } from "../../src/protocol/flowNodes.ts";
@@ -243,6 +244,7 @@ export interface Pickers {
   createGenerationPicker(node: FlowNodeInstance): GenerationView;
   createGetFieldPicker(node: FlowNodeInstance, spec: FieldSlots): FieldPicker;
   createColumnPicker(node: FlowNodeInstance, widget: FlowNodeInputWidget): ColumnPicker;
+  createCompareFieldPicker(node: FlowNodeInstance): CompareFieldPicker;
   createChartPicker(node: FlowNodeInstance): ColumnPicker;
   // The names of the columns of the rows wired into a node's input, by key,
   // from the Table they're read from: what a chart titles its axes with.
@@ -392,6 +394,15 @@ export interface ColumnPicker {
   refresh(): void;
 }
 
+/** Select Item's menu of the field to compare, hidden while there is nothing
+ * to compare or nothing to choose. */
+export interface CompareFieldPicker extends ColumnPicker {
+  // The list's fields as last read; undefined while they aren't known.
+  fields(): readonly SourceKey[] | undefined;
+  // Follows an edit to the template, reading nothing again.
+  show(): void;
+}
+
 /** One key picked from a source's keys: a dropdown when they're known, a text
  * box when they aren't. A stored key the source no longer has stays selected
  * and marked, never repointed, since another key would read a wrong value
@@ -419,7 +430,7 @@ const MAX_PASSES = 16;
 
 /** A key a source's records hold, and the name it shows: a Table's column
  * id, shown as the column's name. */
-interface SourceKey {
+export interface SourceKey {
   key: string;
   name: string;
 }
@@ -439,12 +450,7 @@ function bindColumnIdTooltip(select: HTMLSelectElement) {
   return refresh;
 }
 
-function createKeyControl(
-  save: (value: string) => void,
-  placeholder: string,
-  emptyLabel: string,
-  clearable = false,
-): KeyControl {
+function createKeyControl(save: (value: string) => void, placeholder: string, emptyLabel: string): KeyControl {
   const el = document.createElement("span");
   el.className = "flow-field-key";
   const select = createSelectControl("", [], save);
@@ -468,8 +474,8 @@ function createKeyControl(
         return;
       }
       const options = keys.map(({ key, name }) => columnOption(key, name));
-      if (value && !keys.some(({ key }) => key === value)) options.unshift({ value, label: `${value} (missing)` });
-      if (!value || clearable) options.unshift({ value: "", label: emptyLabel });
+      if (value === "") options.unshift({ value: "", label: emptyLabel });
+      else if (!keys.some(({ key }) => key === value)) options.unshift({ value, label: `${value} (missing)` });
       const signature = JSON.stringify(options);
       if (signature !== shownOptions) {
         shownOptions = signature;
@@ -2146,23 +2152,60 @@ export function createPickers(deps: PickerDeps): Pickers {
   }
 
   function createColumnPicker(node: FlowNodeInstance, widget: FlowNodeInputWidget): ColumnPicker {
-    const compare = widget.portId === "compare_field";
     const control = createKeyControl(
       (value) => {
         node.config[widget.portId] = value;
         deps.persistGraph();
       },
       widget.placeholder ?? "Column id",
-      compare ? "None" : "Choose",
-      compare,
+      "Choose",
     );
-    for (const field of control.el.querySelectorAll("input, select")) {
-      field.setAttribute("aria-label", compare ? "Compare field" : "Column");
-    }
+    for (const field of control.el.querySelectorAll("input, select")) field.setAttribute("aria-label", "Column");
     return followColumns(node, control.el, (keys) => {
       const value = node.config[widget.portId];
       control.render(typeof value === "string" ? value : "", keys);
     });
+  }
+
+  // Only the fields the template fills, since the choices show no other to
+  // compare. A wired template is unknown until the run, so it offers them all.
+  function createCompareFieldPicker(node: FlowNodeInstance): CompareFieldPicker {
+    const control = createKeyControl(
+      (value) => {
+        node.config.compareField = value;
+        deps.persistGraph();
+      },
+      "Field name",
+      "Choose",
+    );
+    for (const field of control.el.querySelectorAll("input, select")) field.setAttribute("aria-label", "Compare field");
+    const wired = (portId: string) => deps.sourceOf(node.id, portId) !== undefined;
+    const stored = (key: string) => (typeof node.config[key] === "string" ? (node.config[key] as string) : "");
+    let fields: SourceKey[] | undefined;
+
+    function show(): void {
+      const filled = placeholderNames(stored("template")).filter((name) => name !== "index");
+      const offered = filled.flatMap((name) => fields?.filter(({ key }) => key === name) ?? [{ key: name, name }]);
+      control.render(stored("compareField"), wired("template") ? fields : offered);
+      const hidden = !wired("compare_to") || (!wired("template") && filled.length === 0);
+      if (control.el.hidden === hidden) return;
+      control.el.hidden = hidden;
+      if (control.el.isConnected) deps.layoutChanged(node.id);
+    }
+
+    const columns = followColumns(node, control.el, (keys) => {
+      fields = keys;
+      show();
+    });
+    return {
+      el: control.el,
+      refresh() {
+        show();
+        columns.refresh();
+      },
+      fields: () => fields,
+      show,
+    };
   }
 
   // chart's config: its type, then the x and y columns, each picked the way
@@ -2307,6 +2350,7 @@ export function createPickers(deps: PickerDeps): Pickers {
     createGenerationPicker,
     createGetFieldPicker,
     createColumnPicker,
+    createCompareFieldPicker,
     createChartPicker,
     columnNames,
     createAppletPicker,

@@ -135,6 +135,29 @@ describe("what a box offers", () => {
     expect(fieldChoices("resolveReferences", "text", NOW)).toEqual(dateChoices(NOW));
   });
 
+  it("offers Select Item's template its list's fields by name, but none a placeholder can't show", () => {
+    const fields = [
+      { key: "source", name: "English" },
+      { key: "match_score", name: "match_score" },
+      { key: "unit price", name: "Unit price" },
+      { key: "index", name: "Index" },
+    ];
+    const offered = (known?: typeof fields) => fieldChoices("selectItem", "template", NOW, known);
+    const position = { text: "{{index}}", detail: "Its position, from 1" };
+    expect(offered(fields)).toEqual([
+      { text: "{{source}}", detail: "English" },
+      { text: "{{match_score}}", detail: "From the list" },
+      position,
+      ...dateChoices(NOW),
+    ]);
+    expect(offered()).toEqual([
+      { text: "{{item}}", detail: "The item, in a list of texts" },
+      position,
+      ...dateChoices(NOW),
+    ]);
+    expect(fieldChoices("selectItem", "question", NOW, fields)).toEqual(dateChoices(NOW));
+  });
+
   it("offers the keys of a record wired into the Template Variables it feeds, where its node declares them", () => {
     const graph: FlowGraph = {
       nodes: [nodeOf("text-1", "text"), nodeOf("vars", "templateVariables"), nodeOf("gen", "generateImage")],

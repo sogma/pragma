@@ -8,6 +8,7 @@ import {
   formatClock,
   formatDate,
   parseClock,
+  placeholderNames,
   placeholderPattern,
   readClock,
 } from "../../src/protocol/datePlaceholders.ts";
@@ -122,6 +123,16 @@ describe("filling placeholders", () => {
       "{{$date:%B %-d}}",
       "{{name}}",
     ]);
+  });
+});
+
+describe("placeholderNames", () => {
+  it("lists each name data fills once, in the order written", () => {
+    expect(placeholderNames("{{b}} {{a}} {{b}} {{$date}} {{$date:%Y}} {{when:%H}} {{ c }} {{d-e}}")).toEqual([
+      "b",
+      "a",
+    ]);
+    expect(placeholderNames("")).toEqual([]);
   });
 });
 

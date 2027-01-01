@@ -10,7 +10,7 @@
 import { Prec } from "@codemirror/state";
 import { type EditorView, keymap, ViewPlugin, type ViewUpdate } from "@codemirror/view";
 import { pictureSource } from "../../src/protocol/adjustmentNodes.ts";
-import { DATE_OFFERS, fillDates, readClock } from "../../src/protocol/datePlaceholders.ts";
+import { DATE_OFFERS, fillDates, placeholderNames, readClock } from "../../src/protocol/datePlaceholders.ts";
 import { nodeLabel } from "../../src/protocol/flowInputs.ts";
 import {
   FLOW_NODE_REGISTRY,
@@ -24,6 +24,7 @@ import { promptImageName } from "../../src/protocol/promptImages.ts";
 import { RESOLVE_REFERENCES_NODE_TYPE } from "../../src/protocol/resolveReferencesNode.ts";
 import type { FlowGraph, FlowNodeInstance } from "../../src/protocol/types.ts";
 import { createSuggestionList, type SuggestionAnchor, type SuggestionRow } from "../lib/suggestionList.ts";
+import type { SourceKey } from "./pickers.ts";
 
 /** What a pick writes, and the line beside it in the list. */
 export interface PlaceholderChoice {
@@ -70,10 +71,28 @@ const mediaFields = {
   filename: "Media filename",
 };
 
-/** What `{{` offers in a field on a node's card: the dates, or in Resolve
- * References' format field its media fields, where a date per file says
- * nothing. */
-export function fieldChoices(type: string, port: string, now: Date): PlaceholderChoice[] {
+// A field is left out where a placeholder can't hold its id, or where the
+// position already has its name: picking it would show something else.
+function itemChoices(fields: readonly SourceKey[] | undefined): PlaceholderChoice[] {
+  const named = fields
+    ?.filter(({ key }) => key !== "index" && placeholderNames(`{{${key}}}`)[0] === key)
+    .map(({ key, name }) => ({ text: `{{${key}}}`, detail: name === key ? "From the list" : name }));
+  return [
+    ...(named ?? [{ text: "{{item}}", detail: "The item, in a list of texts" }]),
+    { text: "{{index}}", detail: "Its position, from 1" },
+  ];
+}
+
+/** What `{{` offers in a field on a node's card: the dates, after the
+ * `fields` of its list in Select Item's template, or in Resolve References'
+ * format field its media fields, where a date per file says nothing. */
+export function fieldChoices(
+  type: string,
+  port: string,
+  now: Date,
+  fields?: readonly SourceKey[],
+): PlaceholderChoice[] {
+  if (type === "selectItem" && port === "template") return [...itemChoices(fields), ...dateChoices(now)];
   if (type !== RESOLVE_REFERENCES_NODE_TYPE || port !== "format") return dateChoices(now);
   return Object.entries(mediaFields).map(([name, detail]) => ({ text: `{{${name}}}`, detail }));
 }
