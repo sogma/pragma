@@ -1,6 +1,6 @@
 import { execFileSync, fork } from "node:child_process";
 import { once } from "node:events";
-import { readFileSync, writeFileSync } from "node:fs";
+import { readFileSync, realpathSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { assert, beforeEach, describe, expect, it, onTestFinished, vi } from "vitest";
 import * as hostState from "../../src/config/hostStateFile.ts";
@@ -142,7 +142,8 @@ describe("git while a Keep is unfinished", () => {
 
   it("waits for a Keep that is still writing", async () => {
     const { options, spaceRoot, post, committed, remote } = await fixture();
-    const storage = globalSpaceStorageDir(options.spaceId);
+    // The store resolves macOS's /var and /tmp links before requesting the lock.
+    const storage = realpathSync.native(globalSpaceStorageDir(options.spaceId));
     const { withHostStateLock } = hostState;
     const sync = vi.spyOn(gitHandler, "syncAll");
     onTestFinished(() => sync.mockRestore());
@@ -163,7 +164,8 @@ describe("git while a Keep is unfinished", () => {
       writeFileSync(path.join(spaceRoot, names[1]), "Mira");
       return { syncing, before };
     });
-    expect((await syncing).status).toBe(200);
+    const response = await syncing;
+    expect(response.status, await response.text()).toBe(200);
     expect(before).toEqual({ syncs: 0, files: ["Mara", "Mara"] });
     expect(sync).toHaveBeenCalledOnce();
     expect(committed(remote)).toEqual(["Mira", "Mira"]);
