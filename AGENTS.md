@@ -38,6 +38,14 @@ Doc comments on exported types and protocol definitions follow the same rule; a 
 
 `npm run check:docs` ratchets two counts — comment blocks with a paragraph over five lines or more than three paragraphs, and comment lines narrating history — and both only go down. Split independent traps into paragraphs rather than cramming them into one. `node scripts/check-docs.mjs --comments` lists every hit.
 
+## Test the behavior at risk
+
+Follow the [testing skill](.agents/skills/testing/SKILL.md) when changing
+behavior, investigating a failure, or adding, editing, reviewing or retiring tests.
+Identify the regression a test must catch and check that it fails for
+that reason when practical. Diagnose failures before changing assertions,
+timeouts, retries or skips. Preserve the protection when simplifying a test.
+
 ## Editor controls
 
 Before adding, changing or reviewing a control in `web/`, including its
