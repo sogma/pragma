@@ -3692,6 +3692,12 @@ test("previews a Color grading range, keeps one wheel drag as one edit and reope
   const seen = async () => sample(await box.screenshot(), center);
   await expect.poll(text).toContain('data-settings="neutral"');
   const neutral = await text();
+  const global = fields.getByRole("button", { name: "Global color wheel" });
+  const innerRed = async (target: Locator) => (await sample(await target.screenshot(), [[0.3, 0.3]]))[0][0];
+  expect(await innerRed(wheel)).toBeGreaterThan(await innerRed(global));
+  await global.click();
+  expect(await innerRed(global)).toBeGreaterThan(await innerRed(wheel));
+  expect(await text()).toBe(neutral);
   const [hue, tint, saturation, luminance] = await Promise.all(
     ["Hue", "Tint strength", "Saturation", "Luminance"].map((name) =>
       fields.getByRole("textbox", { name, exact: true }).evaluate((field) => field.getBoundingClientRect().top),

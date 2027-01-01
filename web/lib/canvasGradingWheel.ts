@@ -29,7 +29,7 @@ function offset(start: GradingWheel, dx: number, dy: number, holdHue = false, ho
 
 // Only the two white points move. Keep the spectrum and the scale on a
 // single backing canvas so dragging doesn't rasterize either one again.
-function drawWheel(canvas: HTMLCanvasElement, size: number) {
+function drawWheel(canvas: HTMLCanvasElement, size: number, selected: boolean) {
   const scale = Math.max(2, window.devicePixelRatio);
   canvas.width = canvas.height = Math.round(size * scale);
   const context = canvas.getContext("2d");
@@ -55,6 +55,10 @@ function drawWheel(canvas: HTMLCanvasElement, size: number) {
   context.arc(0, 0, inner, 0, 2 * Math.PI);
   context.fillStyle = shade;
   context.fill();
+  if (!selected) {
+    context.fillStyle = "rgba(0,0,0,.55)";
+    context.fill();
+  }
   context.strokeStyle = "rgba(0,0,0,.25)";
   context.lineWidth = 0.75;
   context.stroke();
@@ -133,9 +137,10 @@ export function createGradingWheel(range: GradingRange, name: string, options: W
     place(light, (ARC * shown.luminance) / 100, size / 2 - ARC_INSET);
   }
   function resize() {
-    size = target.clientWidth;
-    if (size <= 2 * (RING_INSET + RING_WIDTH)) return;
-    drawWheel(canvas, size);
+    const width = target.clientWidth;
+    if (width <= 2 * (RING_INSET + RING_WIDTH)) return;
+    size = width;
+    drawWheel(canvas, size, target.ariaPressed === "true");
     position();
   }
   const observer = typeof ResizeObserver === "undefined" ? undefined : new ResizeObserver(resize);
@@ -304,7 +309,8 @@ export function createGradingWheel(range: GradingRange, name: string, options: W
   return {
     element,
     show(wheel: GradingWheel, selected: boolean, editable: boolean) {
-      if (wheel === shown && label.ariaPressed === String(selected) && target.disabled === !editable) return;
+      const selectionChanged = target.ariaPressed !== String(selected);
+      if (wheel === shown && !selectionChanged && target.disabled === !editable) return;
       shown = wheel;
       label.ariaPressed = target.ariaPressed = String(selected);
       target.disabled = !editable;
@@ -312,7 +318,10 @@ export function createGradingWheel(range: GradingRange, name: string, options: W
         "aria-description",
         `${wheel.hue}°, ${wheel.strength}% tint strength, ${wheel.saturation}% saturation, ${wheel.luminance} luminance. Move the point with arrow keys, Alt and arrows for luminance, Home to reset.`,
       );
-      if (size) position();
+      if (size) {
+        if (selectionChanged) drawWheel(canvas, size, selected);
+        position();
+      }
     },
     cancel() {
       cancelHold?.();

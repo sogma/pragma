@@ -15,12 +15,10 @@
   z-index: 1;
   display: flex;
   align-items: center;
-  border-radius: var(--control-radius);
-  color: var(--text-secondary);
 }
 
 .canvas-grading-caption .flat-button {
-  color: inherit;
+  color: var(--text-muted);
   font-size: var(--control-font-size);
   font-weight: 500;
   min-height: 24px;
@@ -28,13 +26,8 @@
   padding: 3px 9px 3px 2px;
 }
 
-.canvas-grading-caption:has(.flat-button[aria-pressed="true"]) {
-  color: var(--color-accent);
-  background: var(--color-accent-bg);
-}
-
-.canvas-grading-caption .flat-button[aria-pressed="true"]:hover {
-  color: inherit;
+.canvas-grading-caption .flat-button[aria-pressed="true"] {
+  color: var(--text-secondary);
   background: none;
 }
 
