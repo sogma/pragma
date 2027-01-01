@@ -158,7 +158,7 @@ const SYNC_MESSAGE_START = "Space sync: ";
 
 /** Heuristic (non-LLM) commit message, e.g. "Space sync: update notes/todo.md"
  * or "Space sync: add 2 files, update 1 file". */
-function generateCommitMessage(files: GitFileEntry[]): string {
+export function generateCommitMessage(files: GitFileEntry[]): string {
   if (files.length === 1) return `${SYNC_MESSAGE_START}${describeChange(files[0].statusCode)} ${files[0].path}`;
 
   const counts = new Map<string, number>();

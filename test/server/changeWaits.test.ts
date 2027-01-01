@@ -73,24 +73,46 @@ async function fixture(setup: SetupWorkArea, initial: Record<string, string> = f
 const problems = (result: CommandResult) => (result.kind === "refused" ? result.problems?.join("\n") : undefined);
 
 describe.each(workAreas)("a change that waits whatever the mode, in $storage", ({ create: setup }) => {
-  it("is never written, in the thread's folders or out of them", async () => {
-    const { turn, paths } = await fixture(setup);
+  it("stages edits to instructions and skills even when the thread can write directly", async () => {
+    const { backend, turn, paths } = await fixture(setup, { [rules]: files[rules], [skill]: files[skill] });
     const write = vi.fn<WriteDocument>(async () => ({ undo: true }));
     await turn(
       async ({ invoke }) => {
-        for (const target of [rules, "World/Map.md", skill]) {
-          await invoke(read(target));
-          const result = await invoke(change(target, target === "World/Map.md" ? "a map" : "steps", "changed"));
-          if (target === rules) expect(result).toMatchObject({ kind: "refused" });
-          else expect(result).toMatchObject({ kind: "staged" });
-        }
+        await invoke(read(rules));
+        expect(await invoke(change(rules, "missing", "changed"))).toMatchObject({ kind: "refused", code: "invalid" });
+        expect(await invoke(change(rules, "Kept rules.", "New rules."))).toMatchObject({ kind: "staged" });
+        await invoke(read(skill));
+        expect(await invoke(change(skill, "steps", "changes"))).toMatchObject({ kind: "staged" });
+      },
+      { write },
+    );
+    expect(write).not.toHaveBeenCalled();
+    expect(paths()).toEqual([rules, skill]);
+    expect(backend.working().readText(rules)).toBe("New rules.");
+    expect(backend.working().readText(skill)).toBe(skillText("review", "Quokka changes."));
+    expect(backend.kept().readText(rules)).toBe(files[rules]);
+    expect(backend.kept().readText(skill)).toBe(files[skill]);
+  });
+
+  it("stages edits and new files outside the thread's folders while writing inside them", async () => {
+    const { backend, turn, paths } = await fixture(setup, { "World/Map.md": "a map", "Notes/Plan.md": "kept" });
+    const write = vi.fn<WriteDocument>(async () => ({ undo: true }));
+    await turn(
+      async ({ invoke }) => {
+        await invoke(read("World/Map.md"));
+        expect(await invoke(change("World/Map.md", "a map", "changed"))).toMatchObject({
+          kind: "staged",
+          outside: true,
+        });
         expect(await invoke(create("World/New.md"))).toMatchObject({ kind: "staged", outside: true });
         expect(await invoke(create("Notes/Act.md"))).toMatchObject({ kind: "written" });
       },
       { write },
     );
     expect(write.mock.calls.map(([document]) => document.path)).toEqual(["Notes/Act.md"]);
-    expect(paths()).toEqual(["World/Map.md", skill, "World/New.md"]);
+    expect(paths()).toEqual(["World/Map.md", "World/New.md"]);
+    expect(backend.kept().readText("World/Map.md")).toBe("a map");
+    expect(backend.kept().stat("World/New.md")).toBeUndefined();
   });
 
   it("isn't slipped past by a folder taken back while its write waits", async () => {

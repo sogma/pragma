@@ -80,15 +80,32 @@ function addSaves(spaceId: string, log: string, name: string, count: number) {
   appendFileSync(log, format(records));
 }
 
-/** One space with something of each kind a log can still be asked about. */
-async function busySpace() {
+async function spaceWithRecovery() {
   const made = space({ "A.md": "a", "B.md": "b", "C.md": "c" });
-  const { root, spaceId, log, folder } = made;
-  const backend = await openSandboxBackend({ spaceRoot: root, spaceId });
+  const backend = await openSandboxBackend({ spaceRoot: made.root, spaceId: made.spaceId });
   const past = backend.begin(backend.thread(earlier));
   await edit(backend, past, "past", "C.md", "draft");
   await backend.save("default", "C.md", revision(backend.working(), "C.md"), "mine");
   await backend.decide(backend.review(past), "discard", allow);
+  return { ...made, backend, past };
+}
+
+async function pendingSpace() {
+  const made = await spaceWithRecovery();
+  const { backend } = made;
+  await edit(backend, backend.begin(backend.thread(writer)), "write", "A.md", "aa");
+  return made;
+}
+
+async function saveTwice(backend: StagingBackend) {
+  for (const text of ["even", "odd"]) {
+    await backend.save("default", "A.md", revision(backend.working(), "A.md"), text);
+  }
+}
+
+/** One space with something of each kind a log can still be asked about. */
+async function busySpace() {
+  const { backend, ...made } = await spaceWithRecovery();
   const kept = backend.begin(backend.thread(earlier));
   await edit(backend, kept, "kept", "B.md", "bb");
   await backend.decide(backend.review(kept), "keep", allow);
@@ -102,10 +119,8 @@ async function busySpace() {
   await backend.settleJob(output("done"), new Uint8Array([1]), allow);
   const picture = { set, image: "image-1.png", path: "Picture.png" };
   await backend.savePicture(picture, new Uint8Array([2]), allow);
-  for (const text of ["even", "odd"]) {
-    await backend.save("default", "A.md", revision(backend.working(), "A.md"), text);
-  }
-  return { ...made, folder, log, past, call, mutation, answered, output, picture };
+  await saveTwice(backend);
+  return { ...made, call, mutation, answered, output, picture };
 }
 
 type Busy = Awaited<ReturnType<typeof busySpace>>;
@@ -384,15 +399,18 @@ describe("reading a long log", () => {
   }, 20_000);
 
   it("gives each reader a copy of its own", async () => {
-    const { spaceId, store } = await busySpace();
+    const { spaceId, store, past } = await pendingSpace();
     const changes = openJournal(store, spaceId);
     const first = await store.locked(async () => changes.read());
+    first.tree.pending.get(writer)?.changes.clear();
     first.tree.pending.clear();
     first.closed.clear();
     first.recovery().length = 0;
     const second = changes.unchanged();
     expect(second?.tree.pending.size).toBe(1);
-    expect(second?.recovery()).toHaveLength(1);
+    expect(second?.tree.pending.get(writer)?.changes.has("A.md")).toBe(true);
+    expect(second?.closed.has(past.setId)).toBe(true);
+    expect(second?.recovery()).toMatchObject([{ set: past, file: { path: "C.md" } }]);
   });
 });
 
@@ -415,30 +433,30 @@ describe("a log that isn't what was written", () => {
     return [seal({ checksum: "" }, { ...first, ...change })];
   }
 
-  it.each<[string, (records: Records) => Records]>([
+  it.each<[string, (records: Records, middle: number) => Records]>([
     ["an unknown kind of record", (all) => other(all, { event: { kind: "new" } })],
     ["an unknown field", (all) => other(all, { note: "new" })],
     ["another format", (all) => startingWith(all, { format: 2 })],
     ["another space's log", (all) => startingWith(all, { spaceId: "other" })],
-    ["a record missing from the middle", (all) => all.toSpliced(3, 1)],
-    ["a changed record", (all) => all.with(3, { ...all[3], time: "2026-01-01T00:00:00.000Z" })],
+    ["a record missing from the middle", (all, middle) => all.toSpliced(middle, 1)],
+    ["a changed record", (all, middle) => all.with(middle, { ...all[middle], time: "2026-01-01T00:00:00.000Z" })],
     ["a missing first record", (all) => all.slice(1)],
   ])("refuses %s and leaves the files as they were", async (_name, change) => {
-    const { root, spaceId, log, folder } = await busySpace();
+    const { root, spaceId, log, folder } = await pendingSpace();
     const records = parse(readFileSync(log, "utf8"));
-    writeFileSync(log, format(change(records)));
+    expect(records.length).toBeGreaterThan(2);
+    writeFileSync(log, format(change(records, Math.floor(records.length / 2))));
     const files = readdirSync(folder, { recursive: true }).sort();
     const text = readFileSync(log, "utf8");
     for (const open of [openSandboxBackend, (await restart()).openSandboxBackend]) {
       await expect(open({ spaceRoot: root, spaceId })).rejects.toMatchObject({ code: "storage" });
+      expect(readFileSync(log, "utf8")).toBe(text);
+      expect(readdirSync(folder, { recursive: true }).sort()).toEqual(files);
     }
-    expect(readFileSync(log, "utf8")).toBe(text);
-    expect(readdirSync(folder, { recursive: true }).sort()).toEqual(files);
   });
 
   it("notices a rewrite of the same length without a restart", async () => {
-    const { root, spaceId, log } = await busySpace();
-    const backend = await openSandboxBackend({ spaceRoot: root, spaceId });
+    const { backend, log } = await pendingSpace();
     const text = readFileSync(log, "utf8");
     rewriteFile(log, text.replace('"turn":"turn"', '"turn":"tern"'));
     await expect(backend.refresh()).rejects.toMatchObject({ code: "storage" });
@@ -447,8 +465,8 @@ describe("a log that isn't what was written", () => {
   });
 
   it("refuses one that lost its last records, for as long as this process remembers them", async () => {
-    const { root, spaceId, log, store } = await busySpace();
-    const backend = await openSandboxBackend({ spaceRoot: root, spaceId });
+    const { backend, root, spaceId, log, store } = await pendingSpace();
+    await saveTwice(backend);
     const text = readFileSync(log, "utf8");
     const records = parse(text);
     const changes = openJournal(store, spaceId);

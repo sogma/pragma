@@ -1,10 +1,11 @@
 import { execFileSync } from "node:child_process";
-import { existsSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { findSpaceId, loadGlobalConfig, rememberSpace, saveGlobalConfig } from "../../src/config/loadConfig.ts";
 import {
   commitAll,
+  generateCommitMessage,
   getGitStatus,
   gitPull,
   gitPush,
@@ -16,27 +17,13 @@ import { isolateConfig, tempDir } from "../support/isolation.ts";
 // A repository's own config naming programs git runs — the attack the trust
 // gate exists for. Each payload leaves a marker file if git ever ran it.
 let root: string;
-// Git reads no one's own config here, or a contributor's `pull.rebase` would
-// change what a pull does. simple-git drops GIT_CONFIG_GLOBAL from the
-// environment it passes on, but keeps HOME.
-const home = { HOME: process.env.HOME, XDG_CONFIG_HOME: process.env.XDG_CONFIG_HOME };
-
-beforeEach(() => {
-  isolateConfig();
-  root = tempDir("pragma-git-");
-  process.env.HOME = root;
-  process.env.XDG_CONFIG_HOME = root;
-});
-
-afterEach(() => {
-  for (const [key, value] of Object.entries(home)) {
-    if (value === undefined) delete process.env[key];
-    else process.env[key] = value;
-  }
-});
 
 function git(cwd: string, ...args: string[]): void {
   execFileSync("git", ["-c", "user.name=t", "-c", "user.email=t@t", ...args], { cwd, stdio: "ignore" });
+}
+
+function message(repo: string, ref = "HEAD"): string {
+  return execFileSync("git", ["log", "-1", "--format=%B", ref], { cwd: repo, encoding: "utf8" }).trim();
 }
 
 // A committed repository at `repoDir` whose config runs a marker-writing
@@ -64,6 +51,25 @@ function register(space: string, trusted?: boolean): void {
 }
 
 describe("git trust gate", () => {
+  // Git reads no one's own config here, or a contributor's `pull.rebase` would
+  // change what a pull does. simple-git drops GIT_CONFIG_GLOBAL from the
+  // environment it passes on, but keeps HOME.
+  const home = { HOME: process.env.HOME, XDG_CONFIG_HOME: process.env.XDG_CONFIG_HOME };
+
+  beforeEach(() => {
+    isolateConfig();
+    root = tempDir("pragma-git-");
+    process.env.HOME = root;
+    process.env.XDG_CONFIG_HOME = root;
+  });
+
+  afterEach(() => {
+    for (const [key, value] of Object.entries(home)) {
+      if (value === undefined) delete process.env[key];
+      else process.env[key] = value;
+    }
+  });
+
   it("runs no git in a space nobody has trusted, and says it was never asked", async () => {
     const space = path.join(root, "space");
     const marker = hostileRepo(space);
@@ -129,89 +135,79 @@ describe("git trust gate", () => {
     });
   });
 
-  it("reads against the refs already fetched when told not to fetch", async () => {
+  function cloneSpace() {
     const remote = path.join(root, "remote.git");
-    git(root, "init", "-q", "--bare", "-b", "main", remote);
     const space = path.join(root, "space");
-    mkdirSync(space);
-    git(space, "init", "-q", "-b", "main");
-    writeFileSync(path.join(space, "a.md"), "hi\n");
-    git(space, "add", ".");
-    git(space, "commit", "-qm", "init");
-    git(space, "remote", "add", "origin", remote);
+    git(root, "init", "-q", "--bare", "-b", "main", remote);
+    git(root, "clone", "-q", "-c", "user.name=t", "-c", "user.email=t@t", remote, space);
+    register(space, true);
+    return { remote, space };
+  }
+
+  function behindSpace(files = ["b.md"]) {
+    const { remote, space } = cloneSpace();
+    git(space, "commit", "-q", "--allow-empty", "-m", "init");
     git(space, "push", "-q", "-u", "origin", "main");
     const elsewhere = path.join(root, "elsewhere");
     git(root, "clone", "-q", remote, elsewhere);
-    writeFileSync(path.join(elsewhere, "b.md"), "there\n");
+    for (const file of files) writeFileSync(path.join(elsewhere, file), "there\n");
     git(elsewhere, "add", ".");
     git(elsewhere, "commit", "-qm", "from elsewhere");
     git(elsewhere, "push", "-q");
-    register(space, true);
+    return { space, elsewhere };
+  }
 
+  it("reads against the refs already fetched when told not to fetch", async () => {
+    const { space } = behindSpace();
     expect(await getGitStatus(space, { fetch: false })).toMatchObject({ behind: 0 });
     expect(await getGitStatus(space)).toMatchObject({ behind: 1 });
   });
 
-  it("commits, pulls and pushes a trusted space against its remote", async () => {
-    const remote = path.join(root, "remote.git");
-    git(root, "init", "-q", "--bare", "-b", "main", remote);
-    const space = path.join(root, "space");
-    git(root, "clone", "-q", remote, space);
-    git(space, "config", "user.name", "t");
-    git(space, "config", "user.email", "t@t");
-    git(space, "commit", "-q", "--allow-empty", "-m", "init");
-    git(space, "push", "-q", "-u", "origin", "main");
-    const elsewhere = path.join(root, "elsewhere");
-    git(root, "clone", "-q", remote, elsewhere);
-    writeFileSync(path.join(elsewhere, "b.md"), "there\n");
-    git(elsewhere, "add", ".");
-    git(elsewhere, "commit", "-qm", "from elsewhere");
-    git(elsewhere, "push", "-q");
-    register(space, true);
-
-    expect(await gitPull(space)).toEqual({ changedPaths: ["b.md"], deletedPaths: [] });
-    writeFileSync(path.join(space, "c.md"), "here\n");
-    await commitAll(space, "Add c.md");
-    await gitPush(space);
+  it("pulls new files and syncs an edit, an addition and a deletion together", async () => {
+    const { space, elsewhere } = behindSpace(["a.md", "b.md"]);
+    const { changedPaths, deletedPaths } = await gitPull(space);
+    expect(changedPaths.sort()).toEqual(["a.md", "b.md"]);
+    expect(deletedPaths).toEqual([]);
+    rmSync(path.join(space, "a.md"));
+    writeFileSync(path.join(space, "b.md"), "changed");
+    writeFileSync(path.join(space, "c.md"), "here");
+    const { status } = await syncAll(space);
 
     git(elsewhere, "pull", "-q", "--no-rebase");
-    expect(existsSync(path.join(elsewhere, "c.md"))).toBe(true);
-    expect(await getGitStatus(space)).toMatchObject({ isRepo: true, ahead: 0, behind: 0, files: [] });
+    expect(existsSync(path.join(elsewhere, "a.md"))).toBe(false);
+    expect(readFileSync(path.join(elsewhere, "b.md"), "utf8")).toBe("changed");
+    expect(readFileSync(path.join(elsewhere, "c.md"), "utf8")).toBe("here");
+    const summary = message(elsewhere);
+    expect(summary).toMatch(/^Space sync: /);
+    expect(summary.slice("Space sync: ".length).split(", ").sort()).toEqual([
+      "add 1 file",
+      "delete 1 file",
+      "update 1 file",
+    ]);
+    expect(status).toMatchObject({ isRepo: true, ahead: 0, behind: 0, files: [] });
   });
 
   // A trusted space with a commit of its own while its remote gained another.
   function divergedSpace(): string {
-    const remote = path.join(root, "remote.git");
-    git(root, "init", "-q", "--bare", "-b", "main", remote);
-    const space = path.join(root, "space");
-    git(root, "clone", "-q", remote, space);
-    git(space, "config", "user.name", "t");
-    git(space, "config", "user.email", "t@t");
-    git(space, "commit", "-q", "--allow-empty", "-m", "init");
-    git(space, "push", "-q", "-u", "origin", "main");
-    const elsewhere = path.join(root, "elsewhere");
-    git(root, "clone", "-q", remote, elsewhere);
-    writeFileSync(path.join(elsewhere, "b.md"), "there\n");
-    git(elsewhere, "add", ".");
-    git(elsewhere, "commit", "-qm", "from elsewhere");
-    git(elsewhere, "push", "-q");
+    const { space } = behindSpace();
     writeFileSync(path.join(space, "c.md"), "here\n");
     git(space, "add", ".");
     git(space, "commit", "-qm", "from here");
-    register(space, true);
     return space;
   }
 
   const merges = (space: string): string =>
     execFileSync("git", ["rev-list", "--merges", "--count", "HEAD"], { cwd: space, encoding: "utf8" }).trim();
 
-  it("merges a pull whose branches both moved when git says nothing of how, then pushes", async () => {
+  it("syncs a clean tree by merging diverged branches and pushing when Git has no pull preference", async () => {
     const space = divergedSpace();
 
-    expect(await gitPull(space)).toEqual({ changedPaths: ["b.md"], deletedPaths: [] });
+    expect(await syncAll(space)).toMatchObject({
+      changedPaths: ["b.md"],
+      deletedPaths: [],
+      status: { ahead: 0, behind: 0, files: [] },
+    });
     expect(merges(space)).toBe("1");
-    await gitPush(space);
-    expect(await getGitStatus(space)).toMatchObject({ ahead: 0, behind: 0, files: [] });
   });
 
   it("reconciles as the space's own git says, rebasing for pull.rebase", async () => {
@@ -223,30 +219,39 @@ describe("git trust gate", () => {
     expect(existsSync(path.join(space, "b.md"))).toBe(true);
   });
 
-  it("opens sync's own messages with the same words, and leaves a typed message as written", async () => {
-    const space = divergedSpace();
-    await syncAll(space);
-    const write = (name: string, text: string): void => writeFileSync(path.join(space, name), text);
-    const lastMessage = (): string =>
-      execFileSync("git", ["log", "-1", "--format=%B"], { cwd: space, encoding: "utf8" }).trim();
-    const syncMessage = async (): Promise<string> => {
-      await syncAll(space);
-      return lastMessage();
-    };
+  it("syncs a rename under its new path and leaves a typed commit message as written", async () => {
+    const { remote, space } = cloneSpace();
 
-    write("a.md", "one\n");
-    expect(await syncMessage()).toBe("Space sync: add a.md");
-    write("a.md", "two\n");
-    expect(await syncMessage()).toBe("Space sync: update a.md");
-    git(space, "mv", "a.md", "d.md");
-    expect(await syncMessage()).toBe("Space sync: rename d.md");
-    rmSync(path.join(space, "d.md"));
-    expect(await syncMessage()).toBe("Space sync: delete d.md");
-    for (const name of ["b.md", "c.md", "e.md"]) write(name, "changed\n");
-    expect(await syncMessage()).toBe("Space sync: update 2 files, add 1 file");
-
-    write("e.md", "again\n");
+    writeFileSync(path.join(space, "a.md"), "one\n");
     await commitAll(space, "My own words");
-    expect(lastMessage()).toBe("My own words");
+    git(space, "push", "-q", "-u", "origin", "main");
+    git(space, "mv", "a.md", "d.md");
+    await syncAll(space);
+
+    expect(message(remote)).toBe("Space sync: rename d.md");
+    expect(message(remote, "HEAD^")).toBe("My own words");
+  });
+});
+
+describe("Sync commit messages", () => {
+  it.each([
+    ["??", "add"],
+    ["A ", "add"],
+    [" M", "update"],
+    ["M ", "update"],
+    ["R ", "rename"],
+    [" D", "delete"],
+    ["D ", "delete"],
+  ])("describes status '%s' as %s with the file path", (statusCode, action) => {
+    expect(generateCommitMessage([{ path: "notes/a.md", statusCode }])).toBe(`Space sync: ${action} notes/a.md`);
+  });
+
+  it("counts files by action, in either order", () => {
+    const message = generateCommitMessage([
+      { path: "b.md", statusCode: " M" },
+      { path: "c.md", statusCode: "M " },
+      { path: "e.md", statusCode: "??" },
+    ]);
+    expect(["Space sync: update 2 files, add 1 file", "Space sync: add 1 file, update 2 files"]).toContain(message);
   });
 });
