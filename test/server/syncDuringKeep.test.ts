@@ -2,10 +2,10 @@ import { execFileSync, fork } from "node:child_process";
 import { once } from "node:events";
 import { readFileSync, writeFileSync } from "node:fs";
 import path from "node:path";
-import { setTimeout as delay } from "node:timers/promises";
 import { assert, beforeEach, describe, expect, it, onTestFinished, vi } from "vitest";
-import { withHostStateLock } from "../../src/config/hostStateFile.ts";
+import * as hostState from "../../src/config/hostStateFile.ts";
 import { findSpaceId, globalSpaceStorageDir, loadGlobalConfig, saveGlobalConfig } from "../../src/config/loadConfig.ts";
+import * as gitHandler from "../../src/server/gitHandler.ts";
 import { createSpaceApiRoutes } from "../../src/server/routes.ts";
 import { createEditorSandbox } from "../../src/server/workArea/editorSandbox.ts";
 import { openSandboxBackend } from "../../src/server/workArea/sandboxBackend.ts";
@@ -142,15 +142,30 @@ describe("git while a Keep is unfinished", () => {
 
   it("waits for a Keep that is still writing", async () => {
     const { options, spaceRoot, post, committed, remote } = await fixture();
-    let syncing: ReturnType<typeof post> | undefined;
-    await withHostStateLock(globalSpaceStorageDir(options.spaceId), async () => {
+    const storage = globalSpaceStorageDir(options.spaceId);
+    const { withHostStateLock } = hostState;
+    const sync = vi.spyOn(gitHandler, "syncAll");
+    onTestFinished(() => sync.mockRestore());
+    const { syncing, before } = await withHostStateLock(storage, async () => {
       writeFileSync(path.join(spaceRoot, names[0]), "Mira");
-      syncing = post("sync");
-      await delay(500);
-      expect(committed()).toEqual(["Mara", "Mara"]);
+      const queued = Promise.withResolvers<void>();
+      const lock = vi.spyOn(hostState, "withHostStateLock").mockImplementation((file, run) => {
+        const pending = withHostStateLock(file, run);
+        if (file === storage) queued.resolve();
+        return pending;
+      });
+      onTestFinished(() => lock.mockRestore());
+      const syncing = post("sync");
+      // A later lock protects the copy too, so check that even Git status
+      // waits. Race the response so a missing lock cannot hang the test.
+      await Promise.race([queued.promise, syncing]);
+      const before = { syncs: sync.mock.calls.length, files: committed() };
       writeFileSync(path.join(spaceRoot, names[1]), "Mira");
+      return { syncing, before };
     });
-    expect((await syncing)?.status).toBe(200);
+    expect((await syncing).status).toBe(200);
+    expect(before).toEqual({ syncs: 0, files: ["Mara", "Mara"] });
+    expect(sync).toHaveBeenCalledOnce();
     expect(committed(remote)).toEqual(["Mira", "Mira"]);
   });
 });

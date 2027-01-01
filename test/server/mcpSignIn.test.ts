@@ -3,6 +3,7 @@ import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
 import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import type { CredentialSlot } from "../../src/config/credentialStore.ts";
 import { credentialStore } from "../../src/config/credentials.ts";
 import {
   createMcpSignIns,
@@ -234,17 +235,29 @@ describe("MCP sign-in", () => {
     clock += 3600 * 1000;
     const lock = path.join(configDir, "credentials", "plain", "mcp-sign-ins", "id-standin.renewal.lock");
     const holder = await holdLockInAnotherProcess(lock);
-    const waiting = signIns.accessToken(target);
-    await new Promise((resolve) => setTimeout(resolve, 150));
-    // The other process refreshes and saves before it lets go.
-    const current = await credentialStore().inspect(slot);
-    if (current.state !== "live") throw new Error("not signed in");
-    await credentialStore().set(slot, current.observation, {
-      endpoint: target.url,
-      metadata: { ...current.metadata, expiresAt: clock + 3600 * 1000 },
-      secrets: { tokens: JSON.stringify({ access_token: "at-elsewhere", refresh_token: "rt-elsewhere" }) },
+    const store = credentialStore();
+    const { withRenewalLock } = store;
+    const queued = Promise.withResolvers<CredentialSlot>();
+    const renewal = vi.spyOn(store, "withRenewalLock").mockImplementation((requested, run) => {
+      const pending = withRenewalLock(requested, run);
+      queued.resolve(requested);
+      return pending;
     });
-    await holder.release();
+    const waiting = signIns.accessToken(target);
+    try {
+      // Publishing earlier could let the first read see a fresh token and skip renewal.
+      expect(await Promise.race([queued.promise, waiting])).toEqual(slot);
+      const current = await store.inspect(slot);
+      if (current.state !== "live") throw new Error("not signed in");
+      await store.set(slot, current.observation, {
+        endpoint: target.url,
+        metadata: { ...current.metadata, expiresAt: clock + 3600 * 1000 },
+        secrets: { tokens: JSON.stringify({ access_token: "at-elsewhere", refresh_token: "rt-elsewhere" }) },
+      });
+    } finally {
+      renewal.mockRestore();
+      await holder.release();
+    }
 
     expect(await waiting).toBe("at-elsewhere");
     expect(standIn.refreshCount).toBe(0);
@@ -271,26 +284,29 @@ describe("MCP sign-in cancelled mid-flow", () => {
     await standIn.close();
   });
 
-  // Holds every request to `path` until the returned release is called.
-  function holdRequests(pathname: string): () => void {
-    let release: () => void = () => {};
-    const held = new Promise<void>((resolve) => (release = resolve));
+  it("saves no registration when the user signs out while Pragma registers", async () => {
+    const registered = Promise.withResolvers<void>();
+    const release = Promise.withResolvers<void>();
     const realFetch = globalThis.fetch;
     vi.stubGlobal("fetch", async (input: RequestInfo | URL, init?: RequestInit) => {
       const url = new URL(input instanceof Request ? input.url : String(input));
-      if (url.pathname === pathname) await held;
-      return realFetch(input, init);
+      const response = await realFetch(input, init);
+      if (url.pathname === "/register") {
+        registered.resolve();
+        await release.promise;
+      }
+      return response;
     });
-    return release;
-  }
 
-  it("saves no registration when the user signs out while Pragma registers", async () => {
-    const release = holdRequests("/register");
     const starting = signIns.start(target);
-    await vi.waitFor(async () => expect((await credentialStore().inspect(slot)).state).toBe("live"));
-    await new Promise((resolve) => setTimeout(resolve, 50));
-    await signIns.signOut(target);
-    release();
+    try {
+      expect(await Promise.race([registered.promise, starting])).toBeUndefined();
+      expect(standIn.registrations).toHaveLength(1);
+      expect((await credentialStore().inspect(slot)).state).toBe("live");
+      await signIns.signOut(target);
+    } finally {
+      release.resolve();
+    }
 
     await expect(starting).rejects.toThrow(/cancelled/);
     const record = await credentialStore().inspect(slot);

@@ -17,6 +17,7 @@ import { isolateConfig, tempSpace } from "../support/isolation.ts";
 // caller can reach it with nothing but an HTTP client, so the test uses one.
 let space: string;
 let endpoint: AgentEndpoint | undefined;
+let headersTaken: Promise<void>;
 let base: string;
 let readOnlyToken: string;
 let writeToken: string;
@@ -72,7 +73,14 @@ beforeEach(async () => {
   flowSubject = { path: "run.flow.html", contentHash: flowDigest };
   await grantCapability(space, flowSubject, "readFile:space:note.md");
 
-  endpoint = await startAgentEndpoint(() => space);
+  // The listener checks the token against the served space synchronously
+  // before it waits for the body. A connected client alone proves neither.
+  const firstCheck = Promise.withResolvers<void>();
+  headersTaken = firstCheck.promise;
+  endpoint = await startAgentEndpoint(() => {
+    firstCheck.resolve();
+    return space;
+  });
   base = `http://127.0.0.1:${endpoint.port()}`;
 });
 
@@ -369,11 +377,11 @@ describe("the REST surface", () => {
 // A request whose headers go now and whose body goes only when told, as a
 // client holding a request open sends it. `status` settles with the answer,
 // or fails when the connection is ended without one.
-function heldOpen(token: string, port = endpoint?.port()): { send: () => Promise<number>; status: Promise<number> } {
+async function heldOpen(token: string) {
   const body = JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/list" });
   const req = request({
     host: "127.0.0.1",
-    port,
+    port: endpoint?.port(),
     path: "/mcp",
     method: "POST",
     headers: {
@@ -391,6 +399,7 @@ function heldOpen(token: string, port = endpoint?.port()): { send: () => Promise
     req.on("error", reject);
   });
   req.flushHeaders();
+  expect(await Promise.race([headersTaken, status])).toBeUndefined();
   return {
     status,
     send: () => {
@@ -400,16 +409,11 @@ function heldOpen(token: string, port = endpoint?.port()): { send: () => Promise
   };
 }
 
-// Long enough for the listener to have taken the headers and made its first
-// check, which happens before it waits for the body.
-const headersTaken = () => new Promise((resolve) => setTimeout(resolve, 150));
-
 const tokenId = (secret: string) => findApiToken(loadGlobalConfig(), secret)?.id as string;
 
 describe("a request held open", () => {
   it("is refused when its token is revoked while its body arrives", async () => {
-    const pending = heldOpen(readOnlyToken);
-    await headersTaken();
+    const pending = await heldOpen(readOnlyToken);
     const config = loadGlobalConfig();
     const revoked = tokenId(readOnlyToken);
     saveGlobalConfig({ ...config, apiTokens: config.apiTokens?.filter((token) => token.id !== revoked) });
@@ -417,24 +421,19 @@ describe("a request held open", () => {
   });
 
   it("is refused when the served space switches while its body arrives", async () => {
-    const other = tempSpace("pragma-rest-other-");
-    let served = space;
-    await endpoint?.close();
-    endpoint = await startAgentEndpoint(() => served);
-    const pending = heldOpen(readOnlyToken, endpoint.port());
-    await headersTaken();
-    served = other;
+    const pending = await heldOpen(readOnlyToken);
+    space = tempSpace("pragma-rest-other-");
     expect(await pending.send()).toBe(403);
   });
 
   it("ends when the endpoint is switched off, without waiting for its client", async () => {
-    const pending = heldOpen(readOnlyToken);
-    await headersTaken();
+    const pending = await heldOpen(readOnlyToken);
+    const disconnected = expect(pending.status).rejects.toThrow();
     const started = Date.now();
     await endpoint?.close();
     endpoint = undefined;
     expect(Date.now() - started).toBeLessThan(2000);
-    await expect(pending.status).rejects.toThrow();
+    await disconnected;
   });
 
   it("ends, run and model call included, when its token is revoked", async () => {
