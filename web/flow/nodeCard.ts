@@ -1078,8 +1078,9 @@ export function createNodeCards(deps: NodeCardDeps): NodeCards {
     return row;
   }
 
-  // A pin beside the file goes unnamed while the file shows, so its tooltip
-  // carries its name, ahead of any description that doesn't already say it.
+  // A pin beside the file or the text box it stands in for goes unnamed while
+  // that shows, so its tooltip carries its name, ahead of any description that
+  // doesn't already say it.
   function nameInTooltip({ port, row }: PlacedPin): void {
     const handle = row.querySelector<HTMLElement>(":scope > .handle");
     if (!handle) return;
@@ -1531,6 +1532,7 @@ export function createNodeCards(deps: NodeCardDeps): NodeCards {
     );
 
     row.append(handle, ...(unlabeled ? [] : [label]), control);
+    if (widget.multiline) nameInTooltip({ port, row });
     return row;
   }
 

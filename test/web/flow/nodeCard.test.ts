@@ -1359,6 +1359,15 @@ describe("Select Item's card", () => {
     expect(pick.config).toEqual({ allowSkip: "true" });
   });
 
+  it("names the template on its pin and in its empty box, which the card shows no name for", () => {
+    const card = setup().cards.build(node("selectItem"));
+    const tooltip = (port: string) =>
+      card.querySelector<HTMLElement>(`.handle[data-handleid="${port}"]`)?.dataset.tooltip;
+    expect(tooltip("template")).toMatch(/^template\nMarkdown for each choice\./);
+    expect(tooltip("question")).toBeUndefined();
+    expect(card.querySelector("textarea")?.placeholder).toBe("Template, such as {{name}}");
+  });
+
   it("offers the fields its template fills to compare, once a text is wired to compare with", async () => {
     const { cards, deps, graph, pick, card, menu, select, options, type } = matched({ template: TEMPLATE });
     document.body.append(card);

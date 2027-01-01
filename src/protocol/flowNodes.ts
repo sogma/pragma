@@ -2280,7 +2280,7 @@ const selectItem: FlowNodeTypeDefinition = {
   configKeys: ["compareField", "allowSkip"],
   inputWidgets: [
     { portId: "question", type: "text", placeholder: "Select an item" },
-    { portId: "template", type: "text", placeholder: "{{name}}", multiline: true },
+    { portId: "template", type: "text", placeholder: "Template, such as {{name}}", multiline: true },
   ],
 };
 

@@ -8,23 +8,47 @@
   flex-basis: 0;
 }
 
-.flow-node[data-node-type="selectItem"] .flow-port-row.has-widget:has(> textarea) {
+/* The template's pin sits on its box's first line and goes unnamed, as a
+   Prompt's `text` pin does. A wire hides the box, and the row is then any
+   other pin's, name and all. */
+.flow-node[data-node-type="selectItem"] .flow-port-row:has(> textarea:not([hidden])) {
+  flex: 1 0 auto;
   flex-direction: column;
   align-items: stretch;
-  gap: 2px;
+
+  & > .flow-port-label {
+    display: none;
+  }
+
+  & > .handle {
+    top: 14px;
+  }
 }
 
-.flow-node[data-node-type="selectItem"] .flow-port-row.has-widget:has(> textarea) > .handle {
-  top: 10px;
+/* A card made taller gives the box the spare height, so the ports take it
+   here, not the settings below them. */
+.flow-node[data-node-type="selectItem"]:has(.flow-port-row > textarea:not([hidden])) {
+  grid-template-rows: auto 1fr auto;
+
+  & .flow-node-inputs {
+    align-self: stretch;
+  }
 }
 
 .flow-node[data-node-type="selectItem"] .flow-port-row > textarea {
+  flex: 1 0 auto;
   width: calc(100cqw - 28px);
   margin-left: 14px;
   padding: 3px 6px;
   font-size: var(--small-font-size);
   cursor: text;
   resize: none;
+}
+
+/* The hidden name can't carry Expose's tint, so the box does. :where keeps it
+   under review.css's marks on the same box. */
+:where(.flow-node[data-node-type="selectItem"] .flow-port-row:has(> .exposed)) > textarea:where(:not(:focus)) {
+  border-color: var(--type-text);
 }
 
 /* Ends where the template does, past the row's own padding. */
