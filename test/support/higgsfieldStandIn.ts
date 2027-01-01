@@ -36,6 +36,7 @@ export interface HiggsfieldStandIn {
   // A media id the server refuses, as for an upload made by another account.
   refuseMedia?: { id: string; at: "quote" | "submission" };
   jobRunning: boolean;
+  jobFailure?: string;
   // The file name a finished image job's result URL ends in.
   resultImageName: string;
   // How long jobs_wait holds its answer, as the real long poll does, and how
@@ -156,7 +157,12 @@ export async function startHiggsfieldStandIn(): Promise<HiggsfieldStandIn> {
       const video = jobs[0]?.job_id === VIDEO_JOB_ID;
       const result = fixture(video ? "wait-video" : "wait-1");
       const content = result.structuredContent as { jobs: Array<Record<string, unknown>>; all_terminal: boolean };
-      if (standIn.jobRunning) {
+      if (standIn.jobFailure) {
+        content.jobs[0].status = "failed";
+        content.jobs[0].error = standIn.jobFailure;
+        delete content.jobs[0].result_url;
+        Object.assign(content, { summary: { total: 1, completed: 0, failed: 1, active: 0, errors: 0 } });
+      } else if (standIn.jobRunning) {
         content.jobs[0].status = "in_progress";
         delete content.jobs[0].result_url;
         content.all_terminal = false;

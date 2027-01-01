@@ -1,13 +1,12 @@
 import { mkdir, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
-import { credentialStore } from "../../src/config/credentials.ts";
-import { loadGlobalConfig, saveGlobalConfig } from "../../src/config/loadConfig.ts";
 import type { JobsResponse, JobView } from "../../src/protocol/api.ts";
 import { capabilityDigest } from "../../src/protocol/flowFile.ts";
 import { serializeFlowFile } from "../../src/protocol/flowHtml.ts";
 import { grantCapability } from "../../src/server/grants.ts";
 import { readFlowFile } from "../../src/server/readFlowFile.ts";
+import { configureGenerationStarts, expectJobStart } from "../support/generationStart.ts";
 import { type HiggsfieldStandIn, startHiggsfieldStandIn } from "../support/higgsfieldStandIn.ts";
 import { startTestServer, type TestServer } from "../support/testServer.ts";
 
@@ -16,32 +15,15 @@ import { startTestServer, type TestServer } from "../support/testServer.ts";
 // a starting job beside its own run, and without the model's own settings
 // the provider makes the clip on its defaults. Requests shaped as the
 // browser sends them show each arriving.
-//
-// As in the video reference contract, the configured server is the
-// adapter's own host, and this process's requests to it go to the stand-in.
 describe("API contract: what a job's start carries", () => {
   const FLOW = "start.flow.html";
-  const HOSTED = "https://mcp.higgsfield.ai/mcp";
   let testServer: TestServer;
   let standIn: HiggsfieldStandIn;
 
   beforeAll(async () => {
     testServer = await startTestServer();
     standIn = await startHiggsfieldStandIn();
-    const realFetch = globalThis.fetch;
-    vi.stubGlobal("fetch", (input: RequestInfo | URL, init?: RequestInit) => {
-      const url = input instanceof Request ? input.url : String(input);
-      return realFetch(url.startsWith(HOSTED) ? standIn.url + url.slice(HOSTED.length) : input, init);
-    });
-    saveGlobalConfig({
-      ...loadGlobalConfig(),
-      mcpServers: [{ id: "higgsfield", label: "Higgsfield", url: HOSTED, flows: true }],
-    });
-    await credentialStore().set(
-      { kind: "mcp-tokens", id: "higgsfield" },
-      { absent: true },
-      { endpoint: HOSTED, secrets: { key: "test-key" } },
-    );
+    await configureGenerationStarts(standIn);
 
     const { spaceRoot } = testServer;
     await mkdir(path.join(spaceRoot, "renders"), { recursive: true });
@@ -79,9 +61,7 @@ describe("API contract: what a job's start carries", () => {
       headers: { "content-type": "application/json" },
       body: JSON.stringify({ kind: "flow", path: FLOW, folder: "renders", take: "new", ...fields }),
     });
-    expect([response.status, response.status === 200 ? "" : await response.text()]).toEqual([200, ""]);
-    const { job } = (await response.json()) as { job?: string };
-    expect(job).toBeTypeOf("string");
+    const job = await expectJobStart(response);
     const listed = await fetch(`${testServer.baseUrl}/api/jobs?path=${encodeURIComponent(FLOW)}`);
     const { jobs } = (await listed.json()) as JobsResponse;
     return jobs.find((each) => each.id === job);
